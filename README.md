@@ -37,15 +37,32 @@ The project is built as a post-processor for 1D river-network results (HEC-RAS 1
 git clone --depth 1 https://github.com/g-truc/glm.git vendor/glm
 ```
 
-Install the vcpkg dependencies and configure with the vcpkg toolchain:
+Install the vcpkg dependencies, then configure and build with the provided preset (VS 2022 generator, vcpkg toolchain, CUDA toolkit; it reads `VCPKG_ROOT`):
 
 ```bash
 vcpkg install glew glfw3 --triplet x64-windows
-cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=%VCPKG_ROOT%/scripts/buildsystems/vcpkg.cmake
+cmake --preset vcpkg
 cmake --build build --config Release
 ```
 
-`CMakePresets.json` provides a `vcpkg` preset (it reads `VCPKG_ROOT`). If the Visual Studio generator cannot locate the CUDA toolset, use Ninja from a developer prompt instead: `cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=...`.
+Or without the preset:
+
+```bash
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64 ^
+      -T "cuda=C:/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v13.0" ^
+      -DCMAKE_TOOLCHAIN_FILE=%VCPKG_ROOT%/scripts/buildsystems/vcpkg.cmake
+cmake --build build --config Release
+```
+
+If you installed a different CUDA version, edit the path in `-T cuda=...` (or in `CMakePresets.json`). If CMake complains that an existing `build/` was created for a different source directory or toolset, delete `build/` and configure again.
+
+### Troubleshooting: "No CUDA toolset found"
+
+The Visual Studio generator needs the CUDA *Visual Studio integration*, which the CUDA installer skips if Visual Studio was not installed at that time. The `-T cuda=<toolkit path>` option above points CMake at the integration files inside the toolkit (`extras/visual_studio_integration/MSBuildExtensions`), so no admin rights or reinstall are needed. Alternatively, build with Ninja from a developer prompt:
+
+```bash
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=%VCPKG_ROOT%/scripts/buildsystems/vcpkg.cmake
+```
 
 The build copies `shaders/` next to the executable. Shaders are loaded relative to the working directory, so run from the folder that contains the executable.
 

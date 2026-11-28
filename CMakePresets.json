@@ -3,8 +3,10 @@
     "configurePresets": [
         {
             "name": "vcpkg",
-            "displayName": "Windows x64 CMake Settings",
+            "displayName": "Windows x64 (VS 2022, vcpkg, CUDA)",
             "generator": "Visual Studio 17 2022",
+            "architecture": { "value": "x64", "strategy": "set" },
+            "toolset": { "value": "cuda=C:/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v13.0", "strategy": "set" },
             "binaryDir": "${sourceDir}/build",
             "cacheVariables": {
                 "CMAKE_TOOLCHAIN_FILE": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake"
