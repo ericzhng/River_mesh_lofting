@@ -64,7 +64,12 @@ The Visual Studio generator needs the CUDA *Visual Studio integration*, which th
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=%VCPKG_ROOT%/scripts/buildsystems/vcpkg.cmake
 ```
 
-The build copies `shaders/` next to the executable. Shaders are loaded relative to the working directory, so run from the folder that contains the executable.
+The executables are written to `build\Release\` (`river_mesh_lofting.exe` and `solver_selftest.exe`). The build copies `shaders/` next to them. Shaders are loaded relative to the working directory, so run from that folder:
+
+```bat
+cd build\Release
+river_mesh_lofting.exe
+```
 
 ## Run
 
