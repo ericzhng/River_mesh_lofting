@@ -1,3 +1,10 @@
+> **Status: design notes, not wired in.** The `*_advanced` shaders in `shaders/` are an
+> unused idea bank. They predate the current solver/renderer: `particle_advanced.vert`
+> expects the old `(depth, velocity)` buffer layout, whereas the renderer now publishes
+> `(water surface elevation, depth, velocity, top width)` per station. Treat the techniques
+> below as a menu for future rendering work, not as a drop-in upgrade, and adapt them to
+> the current data layout first. Ignore any `main.cpp` snippets; they refer to the old code.
+
 # Advanced River Visualization Features
 
 ## New Professional Effects Added
