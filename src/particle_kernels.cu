@@ -1,106 +1,115 @@
-// Pure CUDA kernels - no OpenGL headers
+// Tracer particles advected by the 1D flow field. Pure CUDA, no OpenGL.
 #include <cuda_runtime.h>
-#include <curand_kernel.h>
-#include "particle_system.cuh"
 
-// CUDA kernel to initialize particles
-__global__ void InitializeParticlesKernel(Particle* particles, int numParticles,
-                                          int numSegments, curandState* randStates, unsigned int seed) {
-    int idx = blockIdx.x * blockDim.x + threadIdx.x;
-    if (idx >= numParticles) return;
+#include "cuda_check.hpp"
+#include "gpu_types.hpp"
 
-    // Initialize random state
-    curand_init(seed, idx, 0, &randStates[idx]);
-
-    // Random position along river
-    float riverIdx = curand_uniform(&randStates[idx]) * (numSegments - 1);
-    float crossPos = curand_uniform(&randStates[idx]);
-
-    particles[idx].position = make_float3(0.0f, 0.0f, riverIdx * 1.5f);
-    particles[idx].velocity = make_float3(0.0f, 0.0f, 0.0f);
-    particles[idx].age = curand_uniform(&randStates[idx]) * 5.0f;
-    particles[idx].lifetime = 5.0f;
-    particles[idx].riverIndex = riverIdx;
-    particles[idx].crossPosition = crossPos;
+// PCG-style hash PRNG; keeps per-particle state in a single uint.
+__device__ __forceinline__ float Rand01(unsigned int& state)
+{
+    state = state * 747796405u + 2891336453u;
+    unsigned int w = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    w = (w >> 22u) ^ w;
+    return (float)(w >> 8) * (1.0f / 16777216.0f);
 }
 
-// CUDA kernel to update particles based on flow field
-__global__ void UpdateParticlesKernel(Particle* particles, int numParticles,
-                                      float4* simData, int numSegments,
-                                      float deltaTime, curandState* randStates) {
-    int idx = blockIdx.x * blockDim.x + threadIdx.x;
-    if (idx >= numParticles) return;
+struct RiverSample
+{
+    float3 center;   // horizontal centerline position
+    float2 right;    // unit right vector (xz)
+    float wse, depth, vel, width, cellLen;
+};
 
-    Particle& p = particles[idx];
+// Linear interpolation of geometry + flow state at continuous station index s.
+__device__ RiverSample SampleRiver(float s, const GpuRiver& r, const StationRender* render)
+{
+    const int i0 = min(max((int)floorf(s), 0), r.n - 1);
+    const int i1 = min(i0 + 1, r.n - 1);
+    const float f = fminf(fmaxf(s - (float)i0, 0.0f), 1.0f);
 
-    // Age the particle
-    p.age += deltaTime;
+    const float4 c0 = r.center[i0], c1 = r.center[i1];
+    const float4 r0 = r.right[i0],  r1 = r.right[i1];
+    const float4 q0 = render[i0],   q1 = render[i1];
 
-    // Respawn if too old
-    if (p.age > p.lifetime) {
-        // Spawn at upstream end
-        p.riverIndex = 0.0f;
-        p.crossPosition = 0.3f + curand_uniform(&randStates[idx]) * 0.4f; // Center bias
-        p.age = 0.0f;
-        p.lifetime = 3.0f + curand_uniform(&randStates[idx]) * 4.0f;
-        p.position.y = 0.0f;
-    }
-
-    // Get simulation data for current segment
-    int segIdx = (int)p.riverIndex;
-    if (segIdx < 0) segIdx = 0;
-    if (segIdx >= numSegments) segIdx = numSegments - 1;
-
-    float4 sim = simData[segIdx];
-    float depth = sim.x;      // Water depth
-    float velocity = sim.y;   // Flow velocity
-
-    // Update position based on velocity
-    // Simplified: assume flow is along Z-axis
-    float flowSpeed = velocity;
-    p.riverIndex += flowSpeed * deltaTime / 1.5f; // 1.5 is segment spacing
-
-    // Respawn if reached end
-    if (p.riverIndex >= numSegments - 1) {
-        p.riverIndex = 0.0f;
-        p.age = 0.0f;
-    }
-
-    // Update 3D position
-    segIdx = (int)p.riverIndex;
-    float segFrac = p.riverIndex - segIdx;
-
-    // Interpolate between segments
-    float z = p.riverIndex * 1.5f;
-    float x = sinf(p.riverIndex / 10.0f) * 5.0f; // Match curve in main.cpp
-
-    // Add cross-river position
-    float halfWidth = 4.0f; // Match bottomWidth/2 from main.cpp
-    float crossOffset = (p.crossPosition - 0.5f) * 2.0f * halfWidth;
-
-    // Add some randomness to cross position for natural look
-    crossOffset += sinf(p.age * 2.0f + idx * 0.1f) * 0.5f;
-
-    p.position.x = x + crossOffset;
-    p.position.y = depth * 0.9f; // Float at 90% of water depth
-    p.position.z = z;
-
-    // Add small vertical bobbing
-    p.position.y += sinf(p.age * 3.0f + idx * 0.5f) * 0.1f;
-
-    // Update velocity for rendering
-    p.velocity = make_float3(0.0f, 0.0f, flowSpeed);
+    RiverSample o;
+    o.center = make_float3(c0.x + f * (c1.x - c0.x), c0.y + f * (c1.y - c0.y), c0.z + f * (c1.z - c0.z));
+    float rx = r0.x + f * (r1.x - r0.x), rz = r0.z + f * (r1.z - r0.z);
+    const float len = fmaxf(sqrtf(rx * rx + rz * rz), 1e-6f);
+    o.right = make_float2(rx / len, rz / len);
+    o.wse   = q0.x + f * (q1.x - q0.x);
+    o.depth = q0.y + f * (q1.y - q0.y);
+    o.vel   = q0.z + f * (q1.z - q0.z);
+    o.width = q0.w + f * (q1.w - q0.w);
+    o.cellLen = c0.w + f * (c1.w - c0.w);
+    return o;
 }
 
-// CUDA kernel to convert particles to vertex buffer format
-__global__ void ParticlesToVertexBufferKernel(Particle* particles, float4* vbo, int numParticles) {
-    int idx = blockIdx.x * blockDim.x + threadIdx.x;
-    if (idx >= numParticles) return;
+__global__ void InitParticlesKernel(Particle* particles, int count, GpuRiver river, unsigned int seed)
+{
+    const int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= count) return;
 
-    Particle& p = particles[idx];
+    unsigned int rng = seed ^ (idx * 2654435761u);
+    Rand01(rng); Rand01(rng);
 
-    // Pack particle data for rendering
-    // xyz = position, w = age/lifetime for alpha blending
-    vbo[idx] = make_float4(p.position.x, p.position.y, p.position.z,
-                           1.0f - (p.age / p.lifetime));
+    Particle p;
+    p.s = Rand01(rng) * (float)(river.n - 1);
+    p.t = (Rand01(rng) * 2.0f - 1.0f) * 0.9f;
+    p.life = 4.0f + Rand01(rng) * 4.0f;
+    p.age = Rand01(rng) * p.life;   // staggered so they don't all fade in sync
+    p.rng = rng;
+    particles[idx] = p;
+}
+
+__global__ void UpdateParticlesKernel(Particle* particles, float4* vbo, int count, GpuRiver river,
+                                      const StationRender* render, float dt)
+{
+    const int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= count) return;
+
+    Particle p = particles[idx];
+    p.age += dt;
+
+    // Respawn when too old or when the flow carried us out of the reach. Respawning at
+    // a random station keeps tracer density roughly uniform along the river.
+    if (p.age >= p.life || p.s < 0.0f || p.s >= (float)(river.n - 1))
+    {
+        p.s = Rand01(p.rng) * (float)(river.n - 1);
+        p.t = (Rand01(p.rng) * 2.0f - 1.0f) * 0.9f;
+        p.age = 0.0f;
+        p.life = 4.0f + Rand01(p.rng) * 4.0f;
+    }
+
+    // Advance along the channel. Velocity peaks mid-channel and drops towards the
+    // banks (mean-preserving parabola: 1.2 * (1 - 0.4 t^2)).
+    RiverSample a = SampleRiver(p.s, river, render);
+    const float u = a.vel * 1.2f * (1.0f - 0.4f * p.t * p.t);
+    p.s += u * dt / a.cellLen;
+
+    const RiverSample b = SampleRiver(p.s, river, render);
+    const float lateral = p.t * 0.5f * b.width;
+
+    float fade = sinf(3.14159265f * fminf(p.age / p.life, 1.0f));
+    if (b.depth < 0.05f) fade = 0.0f;
+
+    vbo[idx] = make_float4(b.center.x + b.right.x * lateral,
+                           b.wse + 0.03f,
+                           b.center.z + b.right.y * lateral,
+                           fade);
+    particles[idx] = p;
+}
+
+void LaunchInitParticles(Particle* particles, int count, GpuRiver river, unsigned int seed)
+{
+    const int threads = 256;
+    InitParticlesKernel<<<(count + threads - 1) / threads, threads>>>(particles, count, river, seed);
+    CUDA_CHECK(cudaGetLastError());
+}
+
+void LaunchUpdateParticles(Particle* particles, float4* vbo, int count, GpuRiver river,
+                           const StationRender* render, float dtSim)
+{
+    const int threads = 256;
+    UpdateParticlesKernel<<<(count + threads - 1) / threads, threads>>>(particles, vbo, count, river, render, dtSim);
+    CUDA_CHECK(cudaGetLastError());
 }

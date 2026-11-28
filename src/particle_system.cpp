@@ -1,95 +1,39 @@
-#include <GL/glew.h>
-#include "particle_system.cuh"
-#include <cuda_gl_interop.h>
-#include <cuda_runtime.h>
+#include "particle_system.hpp"
 
-// ParticleSystem Implementation
-ParticleSystem::ParticleSystem()
-    : d_particles(nullptr), numParticles(0), cuda_vbo_resource(nullptr),
-      particleVBO(0), d_randStates(nullptr), spawnRate(100.0f),
-      particleLifetime(5.0f), numRiverSegments(0) {
+ParticleSystem::~ParticleSystem()
+{
+    if (m_vao) glDeleteVertexArrays(1, &m_vao);
+    cudaFree(d_particles);
 }
 
-ParticleSystem::~ParticleSystem() {
-    Cleanup();
+void ParticleSystem::Initialize(int count, GpuRiver river)
+{
+    m_count = count;
+    m_river = river;
+
+    CUDA_CHECK(cudaMalloc(&d_particles, count * sizeof(Particle)));
+    LaunchInitParticles(d_particles, count, river, 12345u);
+
+    m_vbo.Create(count, GL_ARRAY_BUFFER, false);
+
+    glGenVertexArrays(1, &m_vao);
+    glBindVertexArray(m_vao);
+    glBindBuffer(GL_ARRAY_BUFFER, m_vbo.Buffer());
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, sizeof(float4), (void*)0);
+    glBindVertexArray(0);
 }
 
-void ParticleSystem::Initialize(int numParticles, int numRiverSegments, float spawnRate) {
-    this->numParticles = numParticles;
-    this->numRiverSegments = numRiverSegments;
-    this->spawnRate = spawnRate;
-
-    // Allocate device memory
-    cudaMalloc(&d_particles, numParticles * sizeof(Particle));
-    cudaMalloc(&d_randStates, numParticles * sizeof(curandState));
-
-    // Create OpenGL VBO for particles
-    glGenBuffers(1, &particleVBO);
-    glBindBuffer(GL_ARRAY_BUFFER, particleVBO);
-    glBufferData(GL_ARRAY_BUFFER, numParticles * sizeof(float4), nullptr, GL_DYNAMIC_DRAW);
-    glBindBuffer(GL_ARRAY_BUFFER, 0);
-
-    // Register VBO with CUDA
-    cudaGraphicsGLRegisterBuffer(&cuda_vbo_resource, particleVBO,
-                                 cudaGraphicsRegisterFlagsWriteDiscard);
-
-    // Initialize particles
-    int blockSize = 256;
-    int gridSize = (numParticles + blockSize - 1) / blockSize;
-
-    unsigned int seed = 12345;
-    InitializeParticlesKernel<<<gridSize, blockSize>>>(
-        d_particles, numParticles, numRiverSegments, d_randStates, seed);
-
-    cudaDeviceSynchronize();
+void ParticleSystem::Update(float dtSim, const StationRender* dRender)
+{
+    float4* vbo = m_vbo.Map();
+    LaunchUpdateParticles(d_particles, vbo, m_count, m_river, dRender, dtSim);
+    m_vbo.Unmap();
 }
 
-void ParticleSystem::Update(float deltaTime, cudaGraphicsResource* simDataResource) {
-    if (!d_particles) return;
-
-    // Map simulation data
-    cudaGraphicsMapResources(1, &simDataResource, 0);
-    float4* d_simData;
-    size_t num_bytes;
-    cudaGraphicsResourceGetMappedPointer((void**)&d_simData, &num_bytes, simDataResource);
-
-    // Update particles
-    int blockSize = 256;
-    int gridSize = (numParticles + blockSize - 1) / blockSize;
-
-    UpdateParticlesKernel<<<gridSize, blockSize>>>(
-        d_particles, numParticles, d_simData, numRiverSegments,
-        deltaTime, d_randStates);
-
-    cudaGraphicsUnmapResources(1, &simDataResource, 0);
-
-    // Map VBO and update
-    cudaGraphicsMapResources(1, &cuda_vbo_resource, 0);
-    float4* d_vbo;
-    cudaGraphicsResourceGetMappedPointer((void**)&d_vbo, &num_bytes, cuda_vbo_resource);
-
-    ParticlesToVertexBufferKernel<<<gridSize, blockSize>>>(d_particles, d_vbo, numParticles);
-
-    cudaGraphicsUnmapResources(1, &cuda_vbo_resource, 0);
-
-    cudaDeviceSynchronize();
-}
-
-void ParticleSystem::Cleanup() {
-    if (cuda_vbo_resource) {
-        cudaGraphicsUnregisterResource(cuda_vbo_resource);
-        cuda_vbo_resource = nullptr;
-    }
-    if (particleVBO) {
-        glDeleteBuffers(1, &particleVBO);
-        particleVBO = 0;
-    }
-    if (d_particles) {
-        cudaFree(d_particles);
-        d_particles = nullptr;
-    }
-    if (d_randStates) {
-        cudaFree(d_randStates);
-        d_randStates = nullptr;
-    }
+void ParticleSystem::Draw() const
+{
+    glBindVertexArray(m_vao);
+    glDrawArrays(GL_POINTS, 0, m_count);
+    glBindVertexArray(0);
 }

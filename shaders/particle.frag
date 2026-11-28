@@ -25,5 +25,5 @@ void main() {
     vec3 edgeColor = vec3(0.3, 0.7, 1.0);
     vec3 color = mix(edgeColor, centerColor, brightness);
 
-    FragColor = vec4(color, alpha * 0.7);
+    FragColor = vec4(color, alpha * 0.4);
 }

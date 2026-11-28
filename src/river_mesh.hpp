@@ -1,41 +1,31 @@
 #pragma once
 
 #include <vector>
-#include <cmath>
 
-// Use GLM for vector math, it's the standard and much more robust.
-// We'll assume it's in the vendor/ directory.
 #include "glm/glm.hpp"
-#include "glm/gtc/type_ptr.hpp"
+#include "river_geometry.hpp"
 
-// --- Data Structures ---
-
-// Input: A single point on your 1D river centerline
-struct RiverNode
-{
-    glm::vec3 position;  // The center of the river bottom (x, y, z)
-    float bottomWidth; // Width of the flat bottom
-    float bankSlope;   // Horizontal distance for the banks (trapezoid shape)
-    float bankHeight;  // How high the banks go
-};
-
-// Output: A single vertex for OpenGL
+// A single vertex for OpenGL.
 struct Vertex
 {
-    glm::vec3 pos;      // 3D Position
-    glm::vec3 normal;   // For lighting
-    glm::vec2 uv;       // Texture coordinates (u=along flow, v=across)
-    float simIndex;     // Corresponds to index 'i' in your 1D Simulation
+    glm::vec3 pos;      // bed mesh: world position. water mesh: bed centerline point
+    glm::vec3 normal;
+    glm::vec2 uv;       // u = chainage [m], v = lateral coordinate 0 (left) .. 1 (right)
+    float simIndex;     // station index into the solver's render buffer
+    glm::vec3 right;    // unit right-bank direction at this station (used by water)
 };
 
-// The Mesh Container
 struct Mesh
 {
     std::vector<Vertex> vertices;
     std::vector<unsigned int> indices;
 };
 
-// --- Mesh Generator Function Declarations ---
+// Trapezoidal channel (bed + both banks) lofted along the stations.
+Mesh GenerateRiverBedMesh(const RiverGeometry& geom);
 
-Mesh GenerateRiverBedMesh(const std::vector<RiverNode>& nodes);
-Mesh GenerateWaterSurfaceMesh(const std::vector<RiverNode>& nodes);
+// Water surface as a flat grid: `lateralDivisions` quads across the river. Vertices
+// carry only the station index and lateral parameter; the vertex shader places them
+// using the solver's water surface elevation and top width, so the surface follows
+// the flow with zero CPU work per frame.
+Mesh GenerateWaterSurfaceMesh(const RiverGeometry& geom, int lateralDivisions = 16);

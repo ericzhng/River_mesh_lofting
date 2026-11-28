@@ -114,8 +114,9 @@ void main() {
     finalColor += specular * 0.6;
 
     // Depth-based transparency
-    float alpha = 0.85 + fresnelTerm * 0.15; // More opaque at edges due to Fresnel
-    alpha = min(alpha, 0.95); // Keep slightly transparent for underwater view
+    // Shallow water shows the bed; deeper water absorbs more light (Beer-Lambert-like).
+    float alpha = 1.0 - exp(-0.55 * vDepth);
+    alpha = clamp(alpha + fresnelTerm * 0.3, 0.3, 0.85);
 
     // Add subtle shimmer
     float shimmer = sin(vWorldPos.x * 10.0 + uTime * 5.0) *

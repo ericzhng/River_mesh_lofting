@@ -1,14 +1,15 @@
 #version 430 core
 
 // Input attributes from our C++ Vertex struct
-layout (location = 0) in vec3 aPos;         // Base position (on river bed)
+layout (location = 0) in vec3 aPos;         // Bed centerline point of this station
 layout (location = 1) in vec3 aNormal;
-layout (location = 2) in vec2 aTexCoords;   // u = along river, v = across (0=L, 1=R)
-layout (location = 3) in float aSimIndex;   // The index 'i' in the 1D simulation
+layout (location = 2) in vec2 aTexCoords;   // u = chainage [m], v = across (0=L, 1=R)
+layout (location = 3) in float aSimIndex;   // Station index into uSimData
+layout (location = 4) in vec3 aRight;       // Unit vector towards the right bank
 
 // Simulation Data from CUDA
-uniform samplerBuffer uSimData; // Pack: [h1, u1, 0, 0, h2, u2, 0, 0, ...]
-uniform float uBankSlope;       // Horizontal distance per 1 unit of height
+// One vec4 per station: (water surface elevation, depth, velocity, top width)
+uniform samplerBuffer uSimData;
 uniform float uTime;            // For animated waves
 
 // Camera Matrices
@@ -59,30 +60,29 @@ vec3 calculateWaves(vec3 pos, float velocity, out vec3 normal) {
 }
 
 void main() {
-    // 1. Fetch simulation results for this specific river segment
+    // 1. Fetch the solver's result for this station (written by CUDA this frame)
     vec4 simResults = texelFetch(uSimData, int(aSimIndex));
-    float h = simResults.x;         // Water Depth
-    float velocity = simResults.y;  // Flow Velocity
+    float wse      = simResults.x;  // Water surface elevation
+    float h        = simResults.y;  // Depth
+    float velocity = simResults.z;  // Mean velocity
+    float topWidth = simResults.w;  // Surface width
 
-    vec3 displacedPos = aPos;
+    // 2. Place the vertex: centerline + lateral offset across the actual wet width,
+    //    at the water surface elevation. Works on curves and slopes because it uses
+    //    the station's own right vector and absolute elevation.
+    float lateral = (aTexCoords.y * 2.0 - 1.0) * 0.5 * topWidth;
+    vec3 displacedPos = aPos + aRight * lateral;
+    displacedPos.y = wse;
 
-    // Lift the water to the current depth
-    displacedPos.y += h;
-
-    // Expand the surface width-wise based on the bank slope
-    float sideSign = (aTexCoords.y > 0.5) ? 1.0 : -1.0;
-    displacedPos.x += sideSign * (h * uBankSlope);
-
-    // Add procedural waves
+    // 3. Add procedural waves
     vec3 waveNormal;
     displacedPos = calculateWaves(displacedPos, velocity, waveNormal);
 
-    // Calculate tangent space for normal mapping
-    vec3 tangent = normalize(vec3(0, 0, 1));  // Flow direction
-    vec3 bitangent = normalize(cross(waveNormal, tangent));
-    tangent = cross(bitangent, waveNormal);
+    // Tangent space (flow direction approximated by right x up)
+    vec3 flowDir = normalize(cross(aRight, vec3(0.0, 1.0, 0.0)));
+    vec3 bitangent = normalize(cross(waveNormal, flowDir));
+    vec3 tangent = cross(bitangent, waveNormal);
 
-    // Output to Fragment Shader
     vTexCoords = aTexCoords;
     vVelocity = velocity;
     vDepth = h;
@@ -91,9 +91,7 @@ void main() {
     vTangent = normalize(mat3(uModel) * tangent);
     vBitangent = normalize(mat3(uModel) * bitangent);
 
-    // View position for Fresnel calculation
     vec4 viewPos = uView * vec4(vWorldPos, 1.0);
     vViewPos = viewPos.xyz;
-
     gl_Position = uProjection * viewPos;
 }

@@ -1,100 +1,94 @@
 #include "river_mesh.hpp"
-#include <iostream>
 
-Mesh GenerateRiverBedMesh(const std::vector<RiverNode>& nodes)
+Mesh GenerateRiverBedMesh(const RiverGeometry& geom)
 {
     Mesh mesh;
-    if (nodes.size() < 2) return mesh;
+    const int n = geom.NumStations();
+    if (n < 2) return mesh;
 
-    // We create 4 vertices per cross-section (Trapezoid for the river bed):
-    // 0: Left Bank Top, 1: Left Bank Bottom, 2: Right Bank Bottom, 3: Right Bank Top
-    for (size_t i = 0; i < nodes.size(); ++i)
+    const ChannelSection& ch = geom.channel;
+    const glm::vec3 up(0.0f, 1.0f, 0.0f);
+    const float halfBottom = 0.5f * ch.bottomWidth;
+    const float bankRun = ch.bankSlope * ch.bankHeight;
+
+    // 4 profile points per station: left crest, left toe, right toe, right crest.
+    const float lateral[4] = { -(halfBottom + bankRun), -halfBottom, halfBottom, halfBottom + bankRun };
+    const float height[4]  = { ch.bankHeight, 0.0f, 0.0f, ch.bankHeight };
+    const float v[4]       = { 0.0f, 0.2f, 0.8f, 1.0f };
+
+    for (int i = 0; i < n; ++i)
     {
-        const RiverNode& current = nodes[i];
-
-        // 1. Calculate Direction (Tangent)
-        glm::vec3 tangent;
-        if (i < nodes.size() - 1) {
-            tangent = glm::normalize(nodes[i + 1].position - current.position);
-        } else {
-            tangent = glm::normalize(current.position - nodes[i - 1].position);
+        const RiverStation& s = geom.stations[i];
+        for (int k = 0; k < 4; ++k)
+        {
+            Vertex vert;
+            vert.pos = s.pos + s.right * lateral[k] + up * height[k];
+            vert.normal = glm::vec3(0.0f);          // accumulated below
+            vert.uv = glm::vec2(s.chainage, v[k]);
+            vert.simIndex = (float)i;
+            vert.right = s.right;
+            mesh.vertices.push_back(vert);
         }
 
-        // 2. Calculate the "Right" vector
-        glm::vec3 up = {0, 1, 0};
-        glm::vec3 right = glm::normalize(glm::cross(tangent, up));
-
-        // 3. Create the 4 points of the cross-section
-        float halfWidth = current.bottomWidth / 2.0f;
-        glm::vec3 pLeftBottom = current.position - (right * halfWidth);
-        glm::vec3 pRightBottom = current.position + (right * halfWidth);
-        glm::vec3 pLeftTop = pLeftBottom - (right * current.bankSlope) + (up * current.bankHeight);
-        glm::vec3 pRightTop = pRightBottom + (right * current.bankSlope) + (up * current.bankHeight);
-
-        // 4. Add Vertices to Mesh
-        float sIdx = (float)i;
-        glm::vec3 nUp = {0, 1, 0}; // Simplified normal, pointing up.
-
-        // Add vertices in order: LeftTop, LeftBot, RightBot, RightTop
-        // UV.v maps to transverse position (0=left bank, 1=right bank)
-        mesh.vertices.push_back({pLeftTop, nUp, {(float)i, 0.0f}, sIdx});
-        mesh.vertices.push_back({pLeftBottom, nUp, {(float)i, 0.2f}, sIdx});
-        mesh.vertices.push_back({pRightBottom, nUp, {(float)i, 0.8f}, sIdx});
-        mesh.vertices.push_back({pRightTop, nUp, {(float)i, 1.0f}, sIdx});
-
-        // 5. Generate Triangles (Indices)
-        if (i > 0) {
-            unsigned int currBase = i * 4;
-            unsigned int prevBase = (i - 1) * 4;
-
-            auto addQuad = [&](unsigned int p1, unsigned int p2, unsigned int c1, unsigned int c2) {
-                mesh.indices.push_back(p1); mesh.indices.push_back(c1); mesh.indices.push_back(p2);
-                mesh.indices.push_back(c2); mesh.indices.push_back(p2); mesh.indices.push_back(c1);
-            };
-
-            addQuad(prevBase + 0, prevBase + 1, currBase + 0, currBase + 1); // Left Bank
-            addQuad(prevBase + 1, prevBase + 2, currBase + 1, currBase + 2); // River Bed
-            addQuad(prevBase + 2, prevBase + 3, currBase + 2, currBase + 3); // Right Bank
+        if (i > 0)
+        {
+            for (int k = 0; k < 3; ++k) // left bank, bed, right bank
+            {
+                const unsigned int p0 = (i - 1) * 4 + k, p1 = p0 + 1;
+                const unsigned int c0 = i * 4 + k, c1 = c0 + 1;
+                const unsigned int tri[6] = { p0, c0, p1, c1, p1, c0 };
+                mesh.indices.insert(mesh.indices.end(), tri, tri + 6);
+            }
         }
     }
+
+    // Smooth normals by accumulating face normals; flip so they face up/inward
+    // (a channel is seen from above, whatever the triangle winding turned out to be).
+    for (size_t t = 0; t + 2 < mesh.indices.size(); t += 3)
+    {
+        Vertex& a = mesh.vertices[mesh.indices[t]];
+        Vertex& b = mesh.vertices[mesh.indices[t + 1]];
+        Vertex& c = mesh.vertices[mesh.indices[t + 2]];
+        glm::vec3 fn = glm::cross(b.pos - a.pos, c.pos - a.pos);
+        if (fn.y < 0.0f) fn = -fn;
+        a.normal += fn; b.normal += fn; c.normal += fn;
+    }
+    for (Vertex& vert : mesh.vertices)
+        vert.normal = glm::normalize(vert.normal);
+
     return mesh;
 }
 
-Mesh GenerateWaterSurfaceMesh(const std::vector<RiverNode>& nodes)
+Mesh GenerateWaterSurfaceMesh(const RiverGeometry& geom, int lateralDivisions)
 {
     Mesh mesh;
-    if (nodes.size() < 2) return mesh;
+    const int n = geom.NumStations();
+    if (n < 2 || lateralDivisions < 1) return mesh;
 
-    for (size_t i = 0; i < nodes.size(); ++i)
+    const int cols = lateralDivisions + 1;
+    for (int i = 0; i < n; ++i)
     {
-        const RiverNode& current = nodes[i];
+        const RiverStation& s = geom.stations[i];
+        for (int k = 0; k < cols; ++k)
+        {
+            Vertex vert;
+            vert.pos = s.pos;
+            vert.normal = glm::vec3(0.0f, 1.0f, 0.0f);
+            vert.uv = glm::vec2(s.chainage, (float)k / (float)lateralDivisions);
+            vert.simIndex = (float)i;
+            vert.right = s.right;
+            mesh.vertices.push_back(vert);
+        }
 
-        glm::vec3 tangent;
-        if (i < nodes.size() - 1)
-            tangent = glm::normalize(nodes[i + 1].position - current.position);
-        else
-            tangent = glm::normalize(current.position - nodes[i - 1].position);
-
-        glm::vec3 up = {0, 1, 0};
-        glm::vec3 right = glm::normalize(glm::cross(tangent, up));
-
-        float halfWidth = current.bottomWidth / 2.0f;
-        glm::vec3 pLeft = current.position - (right * halfWidth);
-        glm::vec3 pRight = current.position + (right * halfWidth);
-
-        glm::vec3 nUp = {0, 1, 0};
-        float sIdx = (float)i;
-
-        // Two vertices per cross-section (a ribbon that will be deformed in the shader)
-        // v coordinate: 0 = Left Edge, 1 = Right Edge
-        mesh.vertices.push_back({pLeft, nUp, {(float)i, 0.0f}, sIdx});
-        mesh.vertices.push_back({pRight, nUp, {(float)i, 1.0f}, sIdx});
-
-        if (i > 0) {
-            unsigned int currBase = i * 2;
-            unsigned int prevBase = (i - 1) * 2;
-            mesh.indices.push_back(prevBase + 0); mesh.indices.push_back(currBase + 0); mesh.indices.push_back(prevBase + 1);
-            mesh.indices.push_back(prevBase + 1); mesh.indices.push_back(currBase + 0); mesh.indices.push_back(currBase + 1);
+        if (i > 0)
+        {
+            for (int k = 0; k < lateralDivisions; ++k)
+            {
+                const unsigned int p0 = (i - 1) * cols + k, p1 = p0 + 1;
+                const unsigned int c0 = i * cols + k, c1 = c0 + 1;
+                const unsigned int tri[6] = { p0, c0, p1, p1, c0, c1 };
+                mesh.indices.insert(mesh.indices.end(), tri, tri + 6);
+            }
         }
     }
     return mesh;
