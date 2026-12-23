@@ -5,7 +5,7 @@ extends SceneTree
 ## The toolbar's menus and the controls around them: godot --headless --script res://tests/toolbar_test.gd -- file
 ## The package is the demo confluence.
 
-const CHECKS := 13  # a script error skips checks without failing, so count them
+const CHECKS := 15  # a script error skips checks without failing, so count them
 
 var _main: Node
 var _failures := 0
@@ -57,6 +57,14 @@ func _run() -> void:
 	_check(_main.builder.tracer_kind == RiverBuilder.ARROWS_SHOWN, "arrows from the menu")
 	_pick("Settings", "High")
 	_check(_main.scenery.quality == Scenery.Quality.HIGH, "quality from the menu")
+	toolbar.fill("Settings")
+	_check(toolbar.menus["Settings"].is_item_disabled(_index("Settings", "Ray-traced reflections")),
+			"ray tracing is out of reach without a card that can")
+	_main._set_rays(true)
+	var again := Scenery.new()
+	again.load_settings()
+	_check(again.rays, "and the choice of it is kept")
+	again.free()
 	var narrow := UiTheme.scale_for(Vector2(1280, 720), 144)
 	_check(narrow == 1.0 and UiTheme.scale_for(Vector2(2560, 1440), 96) > 1.3
 			and UiTheme.scale_for(Vector2(1920, 1080), 144) == 1.5, "controls grow with the screen, and still fit")
