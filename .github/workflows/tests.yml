@@ -1,0 +1,51 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GODOT_VERSION: 4.8-stable
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: baker/pyproject.toml
+
+      - name: Install riverbake
+        run: pip install -e "./baker[dev]"
+
+      - name: Lint and type check
+        working-directory: baker
+        run: |
+          ruff check .
+          ruff format --check .
+          mypy src tests
+
+      - name: Install Godot
+        run: |
+          base="https://github.com/godotengine/godot-builds/releases/download/$GODOT_VERSION"
+          file="Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          cd "$RUNNER_TEMP"
+          curl -fsSLO "$base/$file"
+          curl -fsSLO "$base/SHA512-SUMS.txt"
+          grep " $file\$" SHA512-SUMS.txt | sha512sum --check
+          unzip -q "$file"
+          echo "GODOT=$RUNNER_TEMP/Godot_v${GODOT_VERSION}_linux.x86_64" >> "$GITHUB_ENV"
+
+      - name: Import the viewer project
+        run: '"$GODOT" --headless --path viewer --import'
+
+      - name: Test the baker and the viewer
+        working-directory: baker
+        run: pytest -q -rs

@@ -104,10 +104,10 @@ godot --headless --path viewer --export-release Windows ../dist/RiverViewer.exe
 cd baker
 .venv\Scripts\python -m pytest
 .venv\Scripts\ruff check src tests
-.venv\Scripts\mypy src
+.venv\Scripts\mypy src tests
 ```
 
-The tests use trimmed HEC-RAS results in `baker/tests/data/`. One test runs the viewer headless; set `GODOT` to the Godot console executable if it is not at `C:\Software\Godot\editor\`. `tests/make_fixtures.py` rebuilds the fixtures.
+The tests use trimmed HEC-RAS results in `baker/tests/data/`. Some run the viewer headless; set `GODOT` to the Godot console executable if it is not at `C:\Software\Godot\editor\`. `tests/make_fixtures.py` rebuilds the fixtures. GitHub runs the same checks on every push and pull request ([.github/workflows/tests.yml](.github/workflows/tests.yml)).
 
 ## What is exact and what is estimated
 
