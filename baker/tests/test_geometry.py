@@ -29,6 +29,7 @@ def test_every_survey_point_is_a_mesh_vertex(case: Case) -> None:
 def test_area_and_width_match_hec_ras_tables(case: Case) -> None:
     model, scene = case
     for section, cols in zip(model.sections, scene.cols, strict=True):
+        assert section.property_table is not None
         levels, areas, widths = section.property_table.T
         for target in section.elevation.min() + np.array([0.5, 1.0, 2.0]):
             # Compare at a table level: width jumps between levels where a floodplain goes under.
@@ -89,6 +90,7 @@ def test_reach_and_junction_meshes_share_their_edges(name: str) -> None:
 def test_ground_stays_out_of_the_channel_and_does_not_dip_into_it() -> None:
     model, scene = load("u06_junction")
     ground = scene.ground
+    assert ground is not None
     channel = footprint(scene.reaches)
     centres = ground.points[ground.tri, :2].mean(axis=1)
     assert not shapely.contains_xy(channel.buffer(-0.5), centres[:, 0], centres[:, 1]).any()
