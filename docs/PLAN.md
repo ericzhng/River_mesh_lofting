@@ -85,6 +85,8 @@ JSON manifest plus float32 and int32 arrays; its format number is 2.
 - Panels for a cross-section or a 2D cell with hydrographs; colour modes realistic, depth, velocity,
   water surface and level change.
 - `--shot`, `--cam`, `--look`, `--time` and `--bench` for scripted pictures and timing.
+- `scenery.gd`: sky, sun, haze, corner shading and three quality levels picked from the graphics card.
+  The colour modes switch the tone curve and haze off, so the water shows the legend's colours.
 
 ## Verification
 
@@ -92,6 +94,23 @@ JSON manifest plus float32 and int32 arrays; its format number is 2.
 points and cell areas, package contents, and the viewer run headless (probe values, mouse
 controls, cell clicks). The same checks are set up in GitHub Actions. Visual changes are checked
 with screenshots.
+
+## Improving the picture and the speed
+
+Agreed on 2026-12-23: pictures and videos fit for clients and reports, colours that can be read off the
+legend, and models of up to about 100,000 2D cells that open and run smoothly, on this PC and on laptops.
+Ray tracing only as a last, optional step after a trial. `baker/tests/shots.py` takes the same views
+before and after each step.
+
+- [x] 0. Fixed views, timings and a test that fails on shader errors.
+- [x] 1. Sky, sun, haze, quality levels, exact map colours.
+- [ ] 2. Lighter packages (format 3): shared 2D vertices, terrain as a height texture, one ground mesh
+  refined where it bends, 16-bit 2D results, loading in the background.
+- [ ] 3. Ground textures, aerial photo (`--image`), no seam at the sections, the land as a block.
+- [ ] 4. Water: rippled texture, path-length colour, screen-space reflections, foam, streaks.
+- [ ] 5. Reading values: one colour table, maximum flood, long profile, arrows, date and time, toolbar.
+- [ ] 6. Saved views, map view, pictures up to 8K with title and scale bar, videos.
+- [ ] 7. Ray tracing trial: ray-traced reflections, kept only if preferred and fast enough.
 
 ## Limits
 
