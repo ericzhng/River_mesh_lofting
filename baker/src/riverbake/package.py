@@ -21,7 +21,7 @@ from .hecras import FOOT
 from .layout import Layout, layout
 from .loft import Columns, Strip, column_counts, columns, join, loft_reaches
 from .mesh import Mesh, from_strip
-from .model import Area, Model
+from .model import Area, Model, Structure
 from .terrain import Terrain
 
 FORMAT = 3
@@ -584,10 +584,55 @@ def _structures(
             arrays[f"{name}_gate_{g}/position"] = local(leaf.triangles.reshape(-1, 3))
             opening = leaf.opening[:: _stride(model)] if len(leaf.opening) > 1 else np.repeat(leaf.opening, n_times)
             gates.append({"mesh": f"{name}_gate_{g}", "sign": leaf.sign, "opening": np.round(opening, 4).tolist()})
-        described.append(
-            {"kind": structure.kind, "rs": structure.rs, "reach_index": structure.reach, "mesh": name, "gates": gates}
-        )
+        entry = {
+            "kind": structure.kind,
+            "rs": structure.rs,
+            "reach_index": structure.reach,
+            "mesh": name,
+            "gates": gates,
+        }
+        if structure.kind == "inline" and i != j:
+            entry["foam"] = _foam(model, scene, structure, (i, j), local)
+        described.append(entry)
     return described
+
+
+def _foam(
+    model: Model,
+    scene: Scene,
+    structure: Structure,
+    pair: tuple[int, int],
+    local: Callable[[np.ndarray], np.ndarray],
+) -> dict[str, Any]:
+    """What sizes the foam below a weir or gate: its downstream face and, over time, the drop and the flow.
+
+    Args:
+        model: The model.
+        scene: Its geometry.
+        structure: The structure.
+        pair: Indices of the sections just upstream and downstream of it.
+        local: From map to viewer coordinates.
+
+    Returns:
+        ``line`` [x, z, x, z], ``flow`` direction [x, z], ``drop`` of the water level [m] and ``per_width``,
+        the flow over each metre of the face [m2/s].
+    """
+    i, j = pair
+    ends, onward = structures.downstream_face(
+        structure,
+        (model.sections[i], model.sections[j]),
+        (scene.placement.placed[i], scene.placement.placed[j]),
+    )
+    corners = local(np.column_stack([ends, np.zeros(2)]))
+    res = model.results
+    keep = slice(None, None, _stride(model))
+    length = max(float(np.linalg.norm(ends[1] - ends[0])), 0.1)
+    return {
+        "line": np.round(corners[:, [0, 2]].ravel(), 3).tolist(),
+        "flow": np.round([onward[0], -onward[1]], 4).tolist(),
+        "drop": np.round(np.maximum(res.stage[keep, i] - res.stage[keep, j], 0.0), 3).tolist(),
+        "per_width": np.round(np.maximum(res.flow[keep, j], 0.0) / length, 4).tolist(),
+    }
 
 
 def _heights(

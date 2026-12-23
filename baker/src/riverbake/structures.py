@@ -115,6 +115,29 @@ def _stations(structure_station: np.ndarray, section: Section) -> np.ndarray:
     return np.unique(np.clip(np.concatenate([structure_station, edges]), low, high))
 
 
+def downstream_face(
+    structure: Structure, sections: tuple[Section, Section], placed: tuple[Placed, Placed]
+) -> tuple[np.ndarray, np.ndarray]:
+    """Where water leaves a structure: its downstream face, or the barrel outlets if it only has culverts.
+
+    Returns:
+        (2, 2) east and north of the ends of that line, and (2,) the unit direction of flow there.
+    """
+    face = Face(sections, placed)
+    first = sections[0]
+    low = max(float(structure.station.min()), float(first.station[0]))
+    high = min(float(structure.station.max()), float(first.station[-1]))
+    if structure.culverts and not structure.gates:
+        outlets = [(ds, culvert.span) for culvert in structure.culverts for _, ds in culvert.stations]
+        low = min(station - 0.5 * span for station, span in outlets)
+        high = max(station + 0.5 * span for station, span in outlets)
+    end = structure.distance + structure.width
+    stations = np.array([low, high, 0.5 * (low + high), 0.5 * (low + high)])
+    points = face.world(np.column_stack([stations, np.zeros(4), [end, end, end, end + 1.0]]))[:, :2]
+    onward = points[3] - points[2]
+    return points[:2], onward / max(float(np.linalg.norm(onward)), 1e-9)
+
+
 def opening_shape(culvert: Culvert, station: float, invert: float) -> BaseGeometry:
     """Cross-section of one barrel. Arches are drawn as half an ellipse on upright sides."""
     half, rise = 0.5 * culvert.span, culvert.rise

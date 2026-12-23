@@ -102,3 +102,36 @@ def test_gate_leaf_fills_its_opening_and_follows_the_computed_opening(tmp_path: 
         assert archive.getinfo(f"{entry['mesh']}/position.bin").file_size % 36 == 0
         assert archive.getinfo(f"{entry['gates'][0]['mesh']}/position.bin").file_size > 0
     np.testing.assert_allclose(entry["gates"][0]["opening"], gate.opening, atol=1e-4)
+
+
+@pytest.mark.parametrize("name", ["u07_weir", "u08_sluice_gate", "u11_culvert"])
+def test_foam_starts_where_water_leaves_the_structure(name: str, tmp_path: Path) -> None:
+    model, scene = load(name)
+    [structure] = model.structures
+    out = package.write(model, scene, tmp_path / "foam.river")
+    with zipfile.ZipFile(out) as archive:
+        manifest = json.loads(archive.read("manifest.json"))
+    foam = manifest["structures"][0]["foam"]
+    x0, y0, _ = manifest["origin"]
+    ends = np.array(foam["line"]).reshape(2, 2)  # viewer x and z
+    distance, across = along(model, scene, np.column_stack([ends[:, 0] + x0, y0 - ends[:, 1]]))
+    np.testing.assert_allclose(distance, structure.distance + structure.width, atol=1e-2)
+    direction = scene.placement.paths[structure.reach].tangent(scene.placement.placed[structure.after_section].chainage)
+    assert foam["flow"][0] * direction[0] - foam["flow"][1] * direction[1] > 0.999  # downstream
+
+    i = structure.after_section
+    j = i + 1
+    drop = np.maximum(model.results.stage[:, i] - model.results.stage[:, j], 0.0)
+    np.testing.assert_allclose(foam["drop"], drop, atol=1e-3)
+    length = float(np.ptp(across))
+    np.testing.assert_allclose(foam["per_width"], np.maximum(model.results.flow[:, j], 0.0) / length, atol=1e-3)
+    assert max(foam["drop"]) > 0.5 and max(foam["per_width"]) > 0.5
+    if structure.culverts:  # one box barrel, 3 m wide: the foam is as wide as that, not as the embankment
+        assert length == pytest.approx(3.0, abs=1e-2)
+
+
+def test_bridges_make_no_foam(tmp_path: Path) -> None:
+    model, scene = load("u12_bridge")
+    with zipfile.ZipFile(package.write(model, scene, tmp_path / "bridge.river")) as archive:
+        [entry] = json.loads(archive.read("manifest.json"))["structures"]
+    assert "foam" not in entry
