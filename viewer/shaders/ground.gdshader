@@ -8,14 +8,17 @@ uniform bool map_mode = false; // plain grey under data colours
 
 varying vec3 v_local;
 varying vec3 v_normal;
+varying vec2 v_bank; // roughness of the nearest bank, and how much of its look the ground takes
 
 void vertex() {
 	v_local = VERTEX;
 	v_normal = NORMAL;
+	v_bank = CUSTOM0.xy;
 }
 
 void fragment() {
-	float steep = smoothstep(0.12, 0.35, 1.0 - abs(v_normal.y)); // bare slopes
+	// Bare slopes turn to rock; next to a channel only as steep ones as on its bed do.
+	float steep = smoothstep(mix(0.12, 0.35, v_bank.y), mix(0.35, 0.7, v_bank.y), 1.0 - abs(v_normal.y));
 	// On steep faces a plan-view pattern smears into stripes, so they take it from the side.
 	vec2 p = mix(v_local.xz, vec2((v_local.x + v_local.z) * 0.7, v_local.y), step(0.3, steep));
 	float patches = value_noise(v_local.xz * 0.012) * 0.7 + value_noise(v_local.xz * 0.05) * 0.3;
@@ -27,11 +30,16 @@ void fragment() {
 	weight[GRAVEL] = 0.0;
 	weight[ROCK] = steep * (1.0 - built);
 	weight[CONCRETE] = steep * built;
+	// Next to the channel the ground looks like its bank.
+	float bank[5];
+	bed_weights(v_bank.x, bank);
+	for (int i = 0; i < LAYERS; i++) {
+		if (i != ROCK) {
+			weight[i] = mix(weight[i], bank[i] * (1.0 - steep), v_bank.y);
+		}
+	}
 	vec2 bumps;
-	vec3 color = ground_materials(weight, p, dFdx(p), dFdy(p), bumps);
-	// Fields differ: some drier and paler than others.
-	float dry = smoothstep(0.35, 0.7, value_noise(v_local.xz * 0.009 + 5.0));
-	color *= mix(vec3(1.0), vec3(1.3, 1.22, 1.3), dry * (1.0 - steep)) * mix(0.85, 1.12, patches);
+	vec3 color = ground_materials(weight, p, dFdx(p), dFdy(p), bumps) * land_tint(v_local.xz);
 	if (!map_mode) {
 		NORMAL = normalize(NORMAL + (bumps.x * (VIEW_MATRIX * vec4(1.0, 0.0, 0.0, 0.0)).xyz
 				- bumps.y * (VIEW_MATRIX * vec4(0.0, 0.0, 1.0, 0.0)).xyz) * (1.0 - steep) * 0.6);

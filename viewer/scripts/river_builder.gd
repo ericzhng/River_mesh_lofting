@@ -14,8 +14,8 @@ var overlay := Node3D.new()
 var ground_node: MeshInstance3D
 var bodies := Node3D.new()  # unscaled collision shapes for walking
 
-var _patch_materials: Array[ShaderMaterial] = []
-var _land_materials: Array[ShaderMaterial] = []  # bed and ground
+var _bed_materials := {}  # mesh kind -> ShaderMaterial
+var _land_materials: Array[ShaderMaterial] = []  # beds and ground
 var _gates: Array[Dictionary] = []  # moving leaves: node, sign, opening series
 
 
@@ -44,7 +44,6 @@ func build(river: RiverPackage) -> void:
 			area_material.set_shader_parameter("cells_c", river.cells_texture_c)
 			_set_range(area_material, "c")
 
-	var bed_shader: Shader = preload("res://shaders/bed.gdshader")
 	var draped := {}  # areas that lie on the terrain, which is their bed
 	for area: Dictionary in river.areas:
 		if area["draped"]:
@@ -52,13 +51,7 @@ func build(river: RiverPackage) -> void:
 	for mesh_name: String in river.meshes:
 		var mesh: ArrayMesh = river.meshes[mesh_name]
 		if not draped.has(mesh_name):
-			var material := ShaderMaterial.new()
-			material.shader = bed_shader
-			_set_ground_textures(material)
-			if river.mesh_kinds[mesh_name] == "junction":
-				_patch_materials.append(material)
-			_land_materials.append(material)
-			_instance(mesh, material)
+			_instance(mesh, _bed_material(river.mesh_kinds[mesh_name]))
 			_add_body(mesh)
 		var water := _instance(mesh, area_material if river.mesh_kinds[mesh_name] == "area" else water_material)
 		water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -87,6 +80,8 @@ func update(playback: Playback, delta: float) -> void:
 	for material: ShaderMaterial in [water_material, area_material]:
 		material.set_shader_parameter("frame", frame)
 		material.set_shader_parameter("flow_time", playback.flow_time)
+	for material: ShaderMaterial in _bed_materials.values():
+		material.set_shader_parameter("frame", frame)
 	for material: ShaderMaterial in [tracer_process, cell_tracer_process]:
 		material.set_shader_parameter("frame", frame)
 		material.set_shader_parameter("step_seconds",
@@ -102,8 +97,24 @@ func set_color_mode(mode: int) -> void:
 
 func set_overlay(shown: bool) -> void:
 	overlay.visible = shown
-	for material in _patch_materials:
-		material.set_shader_parameter("estimate_tint", 1.0 if shown else 0.0)
+	if _bed_materials.has("junction"):
+		_bed_materials["junction"].set_shader_parameter("estimate_tint", 1.0 if shown else 0.0)
+
+
+## The bed of one kind of mesh, which looks wet next to the water.
+func _bed_material(kind: String) -> ShaderMaterial:
+	if not _bed_materials.has(kind):
+		var material := ShaderMaterial.new()
+		material.shader = preload("res://shaders/bed.gdshader")
+		_set_ground_textures(material)
+		if kind == "area":
+			material.set_shader_parameter("cells", true)
+			_set_cells(material)
+		else:
+			_set_results(material)
+		_bed_materials[kind] = material
+		_land_materials.append(material)
+	return _bed_materials[kind]
 
 
 func _set_ground_textures(material: ShaderMaterial) -> void:

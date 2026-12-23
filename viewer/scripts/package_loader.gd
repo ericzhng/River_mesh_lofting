@@ -174,8 +174,12 @@ func _ground_mesh() -> ArrayMesh:
 	arrays[Mesh.ARRAY_VERTEX] = _bytes("ground/position").to_vector3_array()
 	arrays[Mesh.ARRAY_NORMAL] = _bytes("ground/normal").to_vector3_array()
 	arrays[Mesh.ARRAY_INDEX] = _bytes("ground/index").to_int32_array()
+	var flags := 0
+	if _raw.has("ground/bank.bin"):  # roughness of the nearest bank and how much it shows
+		arrays[Mesh.ARRAY_CUSTOM0] = _floats("ground/bank")
+		flags = Mesh.ARRAY_CUSTOM_RG_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
 	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, flags)
 	return mesh
 
 

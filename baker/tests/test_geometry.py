@@ -140,3 +140,20 @@ def test_junction_surface_follows_the_lowest_channel() -> None:
         z = patch.z[patch.tri[t]]
         worst = max(worst, abs(z[0] + u[t] * (z[1] - z[0]) + v[t] * (z[2] - z[0]) - level))
     assert worst < 0.05
+
+
+def test_ground_takes_the_look_of_the_bank_next_to_it() -> None:
+    model, scene = load("demo_confluence")
+    ground = scene.ground
+    assert ground is not None
+    n, weight = ground.bank.T
+    assert ((weight >= 0.0) & (weight <= 1.0)).all()
+    patches = [shapely.polygons(m.xy[m.tri]) for name, m in scene.meshes.items() if name.startswith("junction")]
+    channel = shapely.union_all(np.concatenate([[footprint(scene.reaches)], *patches]))
+    distance = shapely.distance(shapely.points(ground.points[:, :2]), channel)
+    # All bank at the channel, none of it far away, and there the roughness of the model's banks.
+    assert (weight[distance < 1e-3] > 0.98).all()  # the bank is sampled every few metres
+    assert (weight[distance > 30.0] == 0.0).all()
+    values = np.concatenate([s.manning_n for s in model.sections])
+    near = weight > 0.0
+    assert values.min() - 1e-9 <= n[near].min() and n[near].max() <= values.max() + 1e-9

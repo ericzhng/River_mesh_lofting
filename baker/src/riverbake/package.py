@@ -125,6 +125,7 @@ def build_scene(model: Model, options: Options) -> Scene:
             mesh.bed = True  # there is no ground to lie on
     else:
         rim = [m.points for m in meshes.values()] + [m.points for m in cells if m.bed]
+        rough = [m.n for m in meshes.values()] + [m.n for m in cells if m.bed]
         footprint = [junction.footprint(trimmed + patched)] if full else []
         own = [o for o, m in zip(outlines, cells, strict=True) if m.bed]
         under = [o for o, m in zip(outlines, cells, strict=True) if not m.bed]
@@ -135,6 +136,7 @@ def build_scene(model: Model, options: Options) -> Scene:
             apron_width,
             terrain,
             shapely.union_all(under),
+            np.concatenate(rough) if rough else None,
         )
 
     return Scene(
@@ -313,6 +315,7 @@ def write(model: Model, scene: Scene, path: str | Path, other: Model | None = No
         arrays["ground/position"] = local(scene.ground.points)
         arrays["ground/normal"] = turn(ground.normals())
         arrays["ground/index"] = scene.ground.tri
+        arrays["ground/bank"] = scene.ground.bank
     a, b, times = results_arrays(model, scene, z0)
     arrays["results_a"], arrays["results_b"] = a, b
     position, lane_data, lengths = lanes(scene)

@@ -3,18 +3,30 @@ render_mode cull_disabled;
 
 #include "res://shaders/noise.gdshaderinc"
 #include "res://shaders/materials.gdshaderinc"
+#include "res://shaders/results.gdshaderinc"
+#include "res://shaders/cells.gdshaderinc"
 
 uniform float estimate_tint = 0.0; // marks junction patches, which have no survey data
 uniform bool map_mode = false; // plain grey under data colours
+uniform bool cells = false; // a 2D flow area: the water level comes from cells, not cross-sections
 
 varying vec3 v_local;
 varying vec3 v_normal;
 varying float v_n;
+varying float v_above; // height above the water next to it [m]; large where there is none
 
 void vertex() {
 	v_local = VERTEX;
 	v_normal = NORMAL;
 	v_n = CUSTOM2.y;
+	if (cells) {
+		v_above = VERTEX.y - cells_level(CUSTOM0, CUSTOM1, VERTEX.y - 1000.0);
+	} else {
+		vec4 a = blend_sections(results_a, CUSTOM0, CUSTOM1);
+		vec4 b = blend_sections(results_b, CUSTOM0, CUSTOM1);
+		bool beside = max(b.x - CUSTOM2.x, CUSTOM2.x - b.y) > 0.02;
+		v_above = beside ? 1000.0 : VERTEX.y - a.x;
+	}
 }
 
 void fragment() {
@@ -33,12 +45,13 @@ void fragment() {
 	weight[ROCK] += rock;
 	weight[CONCRETE] += wall;
 	vec2 bumps;
-	vec3 color = ground_materials(weight, p, dFdx(p), dFdy(p), bumps);
-	color *= mix(0.85, 1.15, value_noise(v_local.xz * 0.006));
+	vec3 color = ground_materials(weight, p, dFdx(p), dFdy(p), bumps) * land_tint(v_local.xz);
+	float wet = 1.0 - smoothstep(0.03, 0.3, v_above); // the bed, and the bank just above the water
+	color *= mix(1.0, 0.65, wet);
 	if (!map_mode) {
 		NORMAL = normalize(NORMAL + (bumps.x * (VIEW_MATRIX * vec4(1.0, 0.0, 0.0, 0.0)).xyz
 				- bumps.y * (VIEW_MATRIX * vec4(0.0, 0.0, 1.0, 0.0)).xyz) * (1.0 - steep) * 0.6);
 	}
 	ALBEDO = mix(map_mode ? vec3(0.28) : color, vec3(0.75, 0.35, 0.05), estimate_tint * 0.45);
-	ROUGHNESS = 0.95;
+	ROUGHNESS = map_mode ? 0.95 : mix(0.95, 0.45, wet);
 }

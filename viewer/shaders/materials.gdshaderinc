@@ -3,7 +3,7 @@
 // Date: 2026-12-23
 //
 // Ground materials from two texture strips (see textures/SOURCES.md), laid out in the plan of the model,
-// so that bed and ground continue each other's pattern.
+// so that bed and ground continue each other's pattern. Needs noise.gdshaderinc.
 
 uniform sampler2DArray ground_colour : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2DArray ground_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -40,6 +40,13 @@ vec3 ground_materials(float weight[5], vec2 p, vec2 dx, vec2 dy, out vec2 bumps)
 	}
 	bumps /= max(total, 1e-3);
 	return color / max(total, 1e-3);
+}
+
+// Large-scale differences in colour, such as between fields, the same for bed and ground.
+vec3 land_tint(vec2 xz) {
+	float patches = value_noise(xz * 0.012) * 0.7 + value_noise(xz * 0.05) * 0.3;
+	float dry = smoothstep(0.35, 0.7, value_noise(xz * 0.009 + 5.0));
+	return mix(vec3(1.0), vec3(1.3, 1.22, 1.3), dry) * mix(0.85, 1.12, patches);
 }
 
 // Weights of the bed of a channel with Manning's n: concrete, mud, gravel, then grass as it gets rougher.

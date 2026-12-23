@@ -30,6 +30,7 @@ class Ground:
 
     points: np.ndarray  # (N, 3) east, north, elevation
     tri: np.ndarray  # (M, 3)
+    bank: np.ndarray  # (N, 2) Manning's n of the nearest bank and how much of its look the ground takes, 0..1
 
 
 def build(
@@ -38,6 +39,7 @@ def build(
     width: float,
     terrain: Terrain | None = None,
     covered: shapely.Geometry | None = None,
+    roughness: np.ndarray | None = None,
 ) -> Ground:
     """Blend outward from the channel edge.
 
@@ -48,6 +50,7 @@ def build(
         terrain: Elevations for the ground; eased into the bank heights next to the channel.
         covered: Plan area of the 2D areas that lie on the terrain. The ground runs under them as the
             terrain has it, sunk by as much as it may be off, so that it does not show through the water.
+        roughness: (N,) Manning's n at ``vertices``, for the look of the ground next to them.
 
     Returns:
         The apron mesh, which does not overlap ``area``.
@@ -66,7 +69,26 @@ def build(
     free = shapely.difference(shapely.buffer(domain, 1e-3), area)
     shapely.prepare(free)
     tri = tri[shapely.contains_xy(free, centres[:, 0], centres[:, 1])]
-    return Ground(np.column_stack([xy, z]), drop_upright(xy - xy.mean(axis=0), tri))
+    bank = np.zeros((len(xy), 2))
+    if roughness is not None and not area.is_empty:
+        bank = _bank_look(area, vertices, roughness, xy, min(width / 4.0, 25.0))
+    return Ground(np.column_stack([xy, z]), drop_upright(xy - xy.mean(axis=0), tri), bank)
+
+
+def _bank_look(
+    area: shapely.Geometry, vertices: np.ndarray, roughness: np.ndarray, points: np.ndarray, blend: float
+) -> np.ndarray:
+    """(N, 2) roughness of the bank nearest each point, and a weight falling from 1 there to 0 at ``blend``."""
+    rim = _rim_vertices(area, vertices)
+    edge = shapely.get_coordinates(shapely.segmentize(shapely.boundary(area), max(blend / 10.0, 0.5)))
+    _, nearest = cKDTree(vertices[rim, :2]).query(edge)
+    edge_n = roughness[rim][nearest]
+    distance, at = cKDTree(edge).query(points, distance_upper_bound=blend)
+    near = np.isfinite(distance)
+    t = distance[near] / blend
+    look = np.zeros((len(points), 2))
+    look[near] = np.column_stack([edge_n[at[near]], 1.0 - t * t * (3.0 - 2.0 * t)])
+    return look
 
 
 def _rim(area: shapely.Geometry, vertices: np.ndarray, spacing: float) -> tuple[np.ndarray, np.ndarray]:
@@ -180,18 +202,24 @@ def _surplus(z: np.ndarray, stride: int) -> np.ndarray:
     return out
 
 
-def _bank_height(area: shapely.Geometry, vertices: np.ndarray, edge: np.ndarray) -> np.ndarray:
-    """Elevation of the channel rim at each edge point.
+def _rim_vertices(area: shapely.Geometry, vertices: np.ndarray) -> np.ndarray:
+    """Indices of the vertices that make the rim of the channel.
 
     Only vertices on the outline count: the nearest vertex in plan may otherwise be on the bed. The top and
     bottom of a vertical wall share a plan position, so the highest vertex there is the rim.
     """
     boundary = shapely.boundary(area)
     shapely.prepare(boundary)
-    rim = vertices[shapely.dwithin(boundary, shapely.points(vertices[:, :2]), ON_RIM)]
+    on = np.flatnonzero(shapely.dwithin(boundary, shapely.points(vertices[:, :2]), ON_RIM))
+    rim = vertices[on]
     tree = cKDTree(rim[:, :2])
     top = np.array([rim[found, 2].max() for found in tree.query_ball_point(rim[:, :2], ON_RIM)])
-    rim = rim[rim[:, 2] >= top]
+    return np.asarray(on[rim[:, 2] >= top])
+
+
+def _bank_height(area: shapely.Geometry, vertices: np.ndarray, edge: np.ndarray) -> np.ndarray:
+    """Elevation of the channel rim at each edge point."""
+    rim = vertices[_rim_vertices(area, vertices)]
     _, nearest = cKDTree(rim[:, :2]).query(edge)
     return rim[nearest, 2]
 
