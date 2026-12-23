@@ -6,6 +6,8 @@ channels overlap the bed takes the lowest of them, so all stay open. This patch 
 
 from __future__ import annotations
 
+from itertools import chain
+
 import numpy as np
 import shapely
 from scipy.spatial import Delaunay, cKDTree
@@ -116,36 +118,40 @@ def _covering(strip: Strip, points: np.ndarray, tree: cKDTree) -> tuple[np.ndarr
         "weight": strip.weight.reshape(-1, 4),
     }
     xy = strip.xy.reshape(-1, 2)
-    corners = xy[tri]
-    centres = corners.mean(axis=1)
-    radii = np.linalg.norm(corners - centres[:, None], axis=2).max(axis=1)
+    a, b, c = (xy[tri[:, k]] for k in range(3))
+    centres = (a + b + c) / 3.0
+    radii = np.linalg.norm(np.stack([a, b, c], axis=1) - centres[:, None], axis=2).max(axis=1)
+
+    # Every (triangle, nearby point) pair, then the barycentric coordinates of all pairs at once.
+    near = tree.query_ball_point(centres, radii + 1e-6)
+    counts = np.array([len(found) for found in near])
+    t = np.repeat(np.arange(len(tri)), counts)
+    p = np.fromiter(chain.from_iterable(near), dtype=np.int64, count=int(counts.sum()))
+    u, v, q = (b - a)[t], (c - a)[t], points[p] - a[t]
+    det = u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]
+    solid = np.abs(det) >= 1e-12
+    t, p, u, v, q, det = t[solid], p[solid], u[solid], v[solid], q[solid], det[solid]
+    s = (q[:, 0] * v[:, 1] - q[:, 1] * v[:, 0]) / det
+    w = (u[:, 0] * q[:, 1] - u[:, 1] * q[:, 0]) / det
+    bary = np.column_stack([1.0 - s - w, s, w])
+    inside = (bary >= -1e-6).all(axis=1)
+    t, p, bary = t[inside], p[inside], bary[inside]
+    level = (bary * data["z"][tri[t]]).sum(axis=1)
+
+    # One triangle per point: the lowest bed, and the first such triangle where several are level.
+    order = np.lexsort((t, level, p))
+    first = order[np.r_[True, p[order][1:] != p[order][:-1]]] if len(order) else order
+    ids, weights, corners = p[first], bary[first], tri[t[first]]
+
     out = {name: np.zeros((len(points),) + value.shape[1:], value.dtype) for name, value in data.items()}
     out["z"] = np.full(len(points), np.inf)
-    for t, near in enumerate(tree.query_ball_point(centres, radii + 1e-6)):
-        if not near:
-            continue
-        near_ids = np.asarray(near)
-        a, b, c = corners[t]
-        m = np.array([b - a, c - a]).T
-        det = m[0, 0] * m[1, 1] - m[0, 1] * m[1, 0]
-        if abs(det) < 1e-12:
-            continue
-        uv = np.linalg.solve(m, (points[near_ids] - a).T).T
-        bary = np.column_stack([1 - uv.sum(axis=1), uv])
-        inside = (bary >= -1e-6).all(axis=1)
-        level = bary @ data["z"][tri[t]]
-        better = inside & (level < out["z"][near_ids])
-        if not better.any():
-            continue
-        ids, weights = near_ids[better], bary[better]
-        out["z"][ids] = level[better]
-        out["d"][ids] = weights @ data["d"][tri[t]]
-        out["n"][ids] = weights @ data["n"][tri[t]]
-        out["flow"][ids] = weights @ data["flow"][tri[t]]
-        # Section indices cannot be interpolated: take them, with their weights, from the nearest corner.
-        corner = tri[t][np.argmax(weights, axis=1)]
-        out["sec"][ids] = data["sec"][corner]
-        out["weight"][ids] = data["weight"][corner]
+    out["z"][ids] = level[first]
+    for name in ("d", "n", "flow"):
+        out[name][ids] = np.einsum("ij,ij...->i...", weights, data[name][corners])
+    # Section indices cannot be interpolated: take them, with their weights, from the nearest corner.
+    corner = corners[np.arange(len(ids)), np.argmax(weights, axis=1)]
+    out["sec"][ids] = data["sec"][corner]
+    out["weight"][ids] = data["weight"][corner]
     return np.isfinite(out["z"]), out
 
 
