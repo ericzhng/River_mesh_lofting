@@ -11,6 +11,8 @@ var manifest: Dictionary
 var times: PackedFloat64Array
 var n_sections := 0
 var n_times := 0
+var has_maximum := false  # a row of maxima follows the output times in every results table
+var maximum := false  # show that row: the highest water of the run instead of a time
 var profiles: Array = []  # names of steady profiles; empty for an unsteady run
 var results_a: PackedFloat32Array  # (time, section, 4): stage, flow, velocity, phi
 var results_b: PackedFloat32Array  # (time, section, 4): wet left, wet right, froude, top width
@@ -74,8 +76,25 @@ func read(path: String) -> void:
 		_raw[entries[i]] = zip.read_file(entries[i])
 		progress = float(i + 1) / entries.size()
 	zip.close()
+	_append_maxima()
 	if manifest.get("photo") != null:
 		_read_photo()
+
+
+## The maxima come as entries of their own; they become the last row of each results table.
+func _append_maxima() -> void:
+	has_maximum = bool(manifest.get("maximum", false))
+	if not has_maximum:
+		return
+	for pair: Array in [["results_a", "max_a"], ["results_b", "max_b"], ["results_c", "max_c"],
+			["cells_a", "cells_max_a"], ["cells_c", "cells_max_c"]]:
+		var series: String = pair[0] + ".bin"
+		var highest: String = pair[1] + ".bin"
+		if _raw.has(series) and _raw.has(highest):
+			var joined: PackedByteArray = _raw[series]
+			joined.append_array(_raw[highest])
+			_raw[series] = joined
+			_raw.erase(highest)
 
 
 ## The photo comes compressed for the graphics card, with its mipmaps; its mask as a PNG file.
@@ -102,13 +121,13 @@ func unpack() -> void:
 	if n_sections > 0:
 		results_a = _floats("results_a")
 		results_b = _floats("results_b")
-		texture_a = _texture(_bytes("results_a"), n_sections, n_times)
-		texture_b = _texture(_bytes("results_b"), n_sections, n_times)
+		texture_a = _texture(_bytes("results_a"), n_sections, _rows())
+		texture_b = _texture(_bytes("results_b"), n_sections, _rows())
 	if manifest.get("compare") != null:
 		comparison = manifest["compare"]
 		if n_sections > 0:
 			results_c = _floats("results_c")
-			texture_c = _texture(_bytes("results_c"), n_sections, n_times)
+			texture_c = _texture(_bytes("results_c"), n_sections, _rows())
 	areas = manifest["areas"]
 	if not areas.is_empty():
 		_load_areas()
@@ -145,10 +164,10 @@ func _load_areas() -> void:
 	_width = int(layout["width"])
 	cell_rows = int(layout["rows"])
 	cells_a = _bytes("cells_a")
-	cells_texture_a = _texture(cells_a, _width, cell_rows * n_times, Image.FORMAT_RGBA16)
+	cells_texture_a = _texture(cells_a, _width, cell_rows * _rows(), Image.FORMAT_RGBA16)
 	if not comparison.is_empty():
 		cells_c = _bytes("cells_c")
-		cells_texture_c = _texture(cells_c, _width, cell_rows * n_times, Image.FORMAT_RGBA16)
+		cells_texture_c = _texture(cells_c, _width, cell_rows * _rows(), Image.FORMAT_RGBA16)
 	cells_centre = _floats("cells_centre")
 	centre_texture = _texture(_bytes("cells_centre"), _width, cell_rows)
 	if manifest["heights"] != null:
@@ -165,6 +184,11 @@ func _load_areas() -> void:
 		meshes[mesh_name] = _channel_mesh(mesh_name)
 		mesh_kinds[mesh_name] = "area"
 		cell_edges[mesh_name] = _bytes(mesh_name + "/edges").to_vector3_array()
+
+
+## Rows of the results tables: the output times, and the maxima if the package has them.
+func _rows() -> int:
+	return n_times + int(has_maximum)
 
 
 func _bytes(entry: String) -> PackedByteArray:
@@ -226,6 +250,8 @@ func _solid_mesh(mesh_name: String) -> ArrayMesh:
 
 ## Fractional row of the results at a model time [s]. Steady profiles are never blended.
 func frame_of(time: float) -> float:
+	if maximum:
+		return float(n_times)  # the row after the last time
 	if not profiles.is_empty():
 		return float(clampi(int(time), 0, n_times - 1))
 	if time <= times[0]:

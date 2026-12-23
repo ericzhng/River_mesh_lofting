@@ -1,7 +1,7 @@
 extends Node3D
 ## River Viewer. Usage: viewer -- [model.river] [--shot out.png] [--time s] [--mode bird|fly|walk]
 ## [--cam x,y,z,heading,pitch] [--look x,z,distance,heading,pitch] [--color 0..4] [--probe n]
-## [--cell n] [--overlay] [--exaggeration k] [--ground 0] [--tracers 0] [--frames n] [--bench n]
+## [--cell n] [--overlay] [--maximum] [--exaggeration k] [--ground 0] [--tracers 0] [--frames n] [--bench n]
 ## [--size WxH] [--quality low|medium|high] [--sun heading,height] [--hud 0]
 ## [--water clear|natural|silty|muddy] [--limit top-of-colour-scale]
 
@@ -17,6 +17,7 @@ var hud := Hud.new()
 var scenery := Scenery.new()
 
 var _color_mode := 0
+var _maximum_at := 0.0  # model time when the maximum view was opened
 var _limits := {}  # colour mode -> fixed top of its scale, in display units
 var _options := {}
 var _frame := 0
@@ -84,8 +85,8 @@ func _parse(args: PackedStringArray) -> Dictionary:
 	var i := 0
 	while i < args.size():
 		var arg := args[i]
-		if arg == "--overlay":
-			options["overlay"] = true
+		if arg in ["--overlay", "--maximum"]:
+			options[arg.substr(2)] = true
 		elif arg.begins_with("--") and i + 1 < args.size():
 			options[arg.substr(2)] = args[i + 1]
 			i += 1
@@ -171,6 +172,8 @@ func _apply_options() -> void:
 	_apply_time()
 	if _options.has("bench"):
 		playback.playing = true  # timed while running; _scripted() stops it again for the picture
+	if _options.has("maximum"):
+		_set_maximum(true)
 	if _options.has("color"):
 		if _options.has("limit"):
 			_limits[int(_options["color"])] = float(_options["limit"])
@@ -198,7 +201,7 @@ func _apply_options() -> void:
 	if _options.get("ground", "1") == "0" and builder.ground_node != null:
 		builder.ground_node.visible = false
 	if _options.get("tracers", "1") == "0":
-		builder.tracers.visible = false
+		builder.tracers_on = false
 	if _options.get("hud", "1") == "0":
 		hud.visible = false
 
@@ -246,9 +249,24 @@ func _set_color_mode(mode: int) -> void:
 	# The change mode needs a package baked with a second plan.
 	var modes := Hud.COLOR_MODES.size() - (1 if package.comparison.is_empty() else 0)
 	_color_mode = posmod(mode, modes)
+	if _color_mode == 2 and package.maximum:
+		_color_mode = 3  # nothing flows at the maximum
 	builder.set_color_mode(_color_mode)
 	scenery.set_map(_color_mode > 0)
 	_apply_scale()
+
+
+## Show the highest water of the run instead of a time. Playing, or moving the time, leaves it again.
+func _set_maximum(on: bool) -> void:
+	if on and not package.has_maximum:
+		push_warning("This package holds no maxima; bake it again to see the maximum flood.")
+		return
+	package.maximum = on
+	if on:
+		playback.playing = false
+		_maximum_at = playback.time
+	_wake()
+	_set_color_mode(_color_mode)  # the scale takes its title, and velocity gives way
 
 
 func _apply_scale() -> void:
@@ -272,6 +290,8 @@ func _process(delta: float) -> void:
 	if not (_options.has("shot") or _options.has("bench")) and _resting():
 		return
 	var step := 1.0 / 60.0 if _options.has("shot") else delta
+	if package.maximum and (playback.playing or playback.time != _maximum_at):
+		_set_maximum(false)
 	playback.advance(step)
 	builder.update(playback, step)
 	scenery.focus(rig.viewing_distance())
@@ -420,7 +440,8 @@ func _key(code: Key) -> void:
 		KEY_APOSTROPHE: _turn_sun(0.0 if Input.is_key_pressed(KEY_SHIFT) else 15.0,
 				5.0 if Input.is_key_pressed(KEY_SHIFT) else 0.0)
 		KEY_X: builder.set_overlay(not builder.overlay.visible)
-		KEY_T: builder.tracers.visible = not builder.tracers.visible
+		KEY_T: builder.tracers_on = not builder.tracers_on
+		KEY_P: _set_maximum(not package.maximum)
 		KEY_G:
 			if builder.ground_node != null:
 				builder.ground_node.visible = not builder.ground_node.visible

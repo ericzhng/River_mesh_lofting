@@ -10,7 +10,7 @@ const HELP := """left-drag rotate    right-drag or Shift-drag pan    wheel zoom 
 1 bird   2 fly   3 walk    W A S D move    Q E down/up    Shift faster    wheel while dragging: fly speed
 Space play/pause    , . hydrograph speed    [ ] ripple speed    - = vertical exaggeration
 C colour mode    X cross-sections and cells    T tracers    G ground    R reset view    O open    H help
-L quality    M water clear to muddy    ; ' turn the sun (with Shift: lower, higher)"""
+P maximum flood    L quality    M water clear to muddy    ; ' turn the sun (with Shift: lower, higher)"""
 
 var units := Units.new()
 var quality := ""  # name of the quality level in use
@@ -140,7 +140,9 @@ func update(rig: CameraRig, color_mode: int) -> void:
 	_play.text = "Pause" if _playback.playing else "Play"
 	_slider.set_value_no_signal(_playback.time)
 	var speed_text := "hydrograph ×%.0f" % _playback.speed
-	if _package.profiles.is_empty():
+	if _package.maximum:
+		_clock.text = "maximum of the run"
+	elif _package.profiles.is_empty():
 		var since := _playback.time - _playback.start
 		var date := Units.date_time(_package.manifest["start"], since)
 		_clock.text = "%s   +%.2f h" % [date, since / 3600.0] if date else "+%.2f h" % (since / 3600.0)
@@ -154,6 +156,8 @@ func update(rig: CameraRig, color_mode: int) -> void:
 				"%d fps   " % Engine.get_frames_per_second() if _playback.playing else "", quality,
 				"" if water == "natural" else "   %s water" % water],
 	]
+	if _package.maximum:
+		lines.append("MAXIMUM FLOOD: the highest water of the run at every place, not one moment")
 	if rig.exaggeration != 1.0:
 		lines.append("VERTICAL EXAGGERATION ×%.1f" % rig.exaggeration)
 	for note: String in _package.manifest["notes"]:

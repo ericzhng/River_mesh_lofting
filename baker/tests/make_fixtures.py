@@ -29,6 +29,7 @@ DEMO = Path(__file__).resolve().parents[2] / "demo/confluence/model/confluence.p
 XS = "Geometry/Cross Sections"
 SERIES = "Results/Unsteady/Output/Output Blocks/Base Output/Unsteady Time Series"
 STEADY = "Results/Steady/Output/Output Blocks/Base Output/Steady Profiles"
+SUMMARY = "Results/Unsteady/Output/Output Blocks/Base Output/Summary Output"
 KEEP = (
     [
         f"{XS}/{name}"
@@ -77,6 +78,7 @@ KEEP = (
     ]
     + [f"{STEADY}/{name}" for name in ("Cross Sections/Water Surface", "Cross Sections/Flow", "Profile Names")]
     + ["Results/Steady/Output/Geometry Info/Cross Section Attributes"]
+    + [f"{SUMMARY}/Cross Sections/Maximum Water Surface"]
 )
 
 
@@ -104,6 +106,7 @@ def area_paths(source: h5py.File) -> list[str]:
         name = row["Name"].decode().strip()
         paths += [f"{AREAS}/{name}/{dataset}" for dataset in AREA_GEOMETRY]
         paths += [f"{SERIES}/2D Flow Areas/{name}/{dataset}" for dataset in ("Water Surface", "Face Velocity")]
+        paths.append(f"{SUMMARY}/2D Flow Areas/{name}/Maximum Water Surface")
     return paths
 
 

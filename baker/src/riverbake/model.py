@@ -135,6 +135,13 @@ class Results:
     stage: np.ndarray
     flow: np.ndarray
     profiles: list[str] = field(default_factory=list)
+    max_stage: np.ndarray | None = None  # (n_sections,) highest water surface as HEC-RAS stored it
+
+    @property
+    def peak_stage(self) -> np.ndarray:
+        """(n_sections,) highest water surface of the run, also between output times where HEC-RAS says [m]."""
+        highest = self.stage.max(axis=0)
+        return np.asarray(highest if self.max_stage is None else np.fmax(highest, self.max_stage))
 
 
 @dataclass
@@ -151,6 +158,13 @@ class Area:
     manning_n: np.ndarray  # (c,)
     stage: np.ndarray  # (t, c) water surface [m]; a dry cell has its lowest ground
     velocity: np.ndarray  # (t, c, 2) east and north [m/s]
+    max_stage: np.ndarray | None = None  # (c,) highest water surface as HEC-RAS stored it
+
+    @property
+    def peak_stage(self) -> np.ndarray:
+        """(c,) highest water surface of the run, also between output times where HEC-RAS says [m]."""
+        highest = self.stage.max(axis=0)
+        return np.asarray(highest if self.max_stage is None else np.fmax(highest, self.max_stage))
 
     @property
     def depth(self) -> np.ndarray:

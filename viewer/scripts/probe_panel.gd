@@ -57,8 +57,8 @@ func _draw_cell() -> void:
 	_text(Vector2(12, 42), "water surface %s    lowest ground %s" % [
 			_units.length(now["stage"]) if now["depth"] > 0.001 else "dry", _units.length(now["ground"])])
 	var moving: String = " toward %.0f°" % now["heading"] if now["velocity"] > 0.005 else ""
-	_text(Vector2(12, 60), "maximum depth %s    velocity %s%s" % [
-			_units.length(now["depth"]), _units.speed(now["velocity"]), moving])
+	var speed := "" if _package.maximum else "    velocity %s%s" % [_units.speed(now["velocity"]), moving]
+	_text(Vector2(12, 60), "maximum depth %s%s" % [_units.length(now["depth"]), speed])
 	if now.has("change"):
 		var sign_ := "+" if now["change"] >= 0.0 else ""
 		_text(Vector2(12, 78), "%s: %s%s" % [_package.comparison["name"], sign_, _units.length(now["change"])],
@@ -84,8 +84,9 @@ func _draw() -> void:
 			Color(1.0, 0.85, 0.2), 15)
 	_text(Vector2(12, 42), "level %s    maximum depth %s    top width %s" % [
 			_units.length(now["stage"]), _units.length(now["depth"]), _units.length(now["width"])])
-	_text(Vector2(12, 60), "flow %s    mean velocity %s    Froude %.2f" % [
-			_units.flow(now["flow"]), _units.speed(now["velocity"]), now["froude"]])
+	_text(Vector2(12, 60), "highest water level of the run" if _package.maximum
+			else "flow %s    mean velocity %s    Froude %.2f" % [
+					_units.flow(now["flow"]), _units.speed(now["velocity"]), now["froude"]])
 	_draw_profile(Rect2(12, 72, size.x - 24, 170), info, now)
 	var title := "water surface"
 	if not _other.is_empty():
@@ -161,8 +162,9 @@ func _draw_series(area: Rect2, values: PackedFloat32Array, title: String, format
 	draw_rect(area, Color(1, 1, 1, 0.05))
 	_draw_line_of(area, other, low, high, span, Color(1.0, 0.55, 0.15))
 	_draw_line_of(area, values, low, high, span, Color(0.45, 0.8, 1.0))
-	var x := area.position.x + (time - _package.times[0]) / span * area.size.x
-	draw_line(Vector2(x, area.position.y), Vector2(x, area.end.y), Color(1.0, 0.85, 0.2), 1.0)
+	if not _package.maximum:  # the maximum is no moment of the run
+		var x := area.position.x + (time - _package.times[0]) / span * area.size.x
+		draw_line(Vector2(x, area.position.y), Vector2(x, area.end.y), Color(1.0, 0.85, 0.2), 1.0)
 	_text(area.position + Vector2(4, 12), "%s: %s to %s" % [title, format.call(low), format.call(high)],
 			Color(0.7, 0.75, 0.8), 12)
 

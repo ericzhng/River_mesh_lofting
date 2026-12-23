@@ -13,6 +13,7 @@ from .model import Area, Culvert, Gate, Junction, Model, Pier, Reach, Results, S
 FOOT = 0.3048
 _SERIES = "Results/Unsteady/Output/Output Blocks/Base Output/Unsteady Time Series"
 _STEADY = "Results/Steady/Output/Output Blocks/Base Output/Steady Profiles"
+_SUMMARY = "Results/Unsteady/Output/Output Blocks/Base Output/Summary Output"
 
 
 def read_plan(path: str | Path) -> Model:
@@ -50,7 +51,7 @@ def read_plan(path: str | Path) -> Model:
             sections = _sections(hdf, scale)
             reaches, junctions = _network(hdf, sections, scale, notes)
             structures = _structures(hdf, sections, reaches, scale, notes)
-            results = _profiles(hdf, sections, scale) if steady else _results(hdf, sections, scale)
+            results = _profiles(hdf, sections, scale) if steady else _results(hdf, sections, scale, notes)
         else:
             results = _clock(hdf[_SERIES])
         return Model(
@@ -91,6 +92,12 @@ def _areas(hdf: h5py.File, scale: float, notes: list[str]) -> list[Area]:
         if not (np.isfinite(stage).all() and np.isfinite(face_velocity).all()):
             raise ValueError("Results contain NaN or infinite values; the run probably failed.")
         min_z = read(group, "Cells Minimum Elevation")[:count].astype(float) * scale
+        peaks = f"{_SUMMARY}/2D Flow Areas/{name}/Maximum Water Surface"  # rows: water surface, time
+        max_stage = read(hdf, peaks)[0, :count].astype(float) * scale if peaks in hdf else None
+        if max_stage is None:
+            notes.append(
+                f"2D flow area {name}: HEC-RAS stored no maxima; the maximum flood is that of the output times."
+            )
         areas.append(
             Area(
                 name=name,
@@ -108,6 +115,7 @@ def _areas(hdf: h5py.File, scale: float, notes: list[str]) -> list[Area]:
                     face_velocity,
                     count,
                 ),
+                max_stage=max_stage,
             )
         )
     return areas
@@ -362,15 +370,23 @@ def _gates(hdf: h5py.File, structure: int, label: str, scale: float) -> list[Gat
     return gates
 
 
-def _results(hdf: h5py.File, sections: list[Section], scale: float) -> Results:
+def _results(hdf: h5py.File, sections: list[Section], scale: float, notes: list[str]) -> Results:
     series = hdf[_SERIES]
-    stage, flow = _values(hdf, series, "Cross Sections/Cross Section Attributes", sections, scale)
+    attributes = "Cross Sections/Cross Section Attributes"
+    stage, flow = _values(hdf, series, attributes, sections, scale)
     stamps = read(series, "Time Date Stamp")
+    peaks = f"{_SUMMARY}/Cross Sections/Maximum Water Surface"  # rows: water surface, flow and time then
+    max_stage = None
+    if peaks in hdf:  # in the order of the time series
+        max_stage = read(hdf, peaks)[0, _columns(hdf, series, attributes, sections)].astype(float) * scale
+    else:
+        notes.append("HEC-RAS stored no maxima; the maximum flood is that of the output times.")
     return Results(
         time_s=read(series, "Time").astype(float) * 86400.0,  # HEC-RAS stores days
         start=text(stamps[0]),
         stage=stage,
         flow=flow,
+        max_stage=max_stage,
     )
 
 
@@ -386,15 +402,20 @@ def _values(
     hdf: h5py.File, block: h5py.Group, attributes: str, sections: list[Section], scale: float
 ) -> tuple[np.ndarray, np.ndarray]:
     """Water surface and flow of a result block, with columns in the order of ``sections``."""
-    names = read(block, attributes) if attributes in block else read(hdf, "Geometry/Cross Sections/Attributes")
-    station = "Station" if "Station" in (names.dtype.names or ()) else "RS"
-    column = {(text(r["River"]), text(r["Reach"]), text(r[station])): i for i, r in enumerate(names)}
-    try:
-        order = [column[s.key] for s in sections]
-    except KeyError as error:
-        raise ValueError(f"No results for cross-section {error.args[0]}.") from error
+    order = _columns(hdf, block, attributes, sections)
     stage = read(block, "Cross Sections/Water Surface")[:, order].astype(float) * scale
     flow = read(block, "Cross Sections/Flow")[:, order].astype(float) * scale**3
     if not (np.isfinite(stage).all() and np.isfinite(flow).all()):
         raise ValueError("Results contain NaN or infinite values; the run probably failed.")
     return stage, flow
+
+
+def _columns(hdf: h5py.File, block: h5py.Group, attributes: str, sections: list[Section]) -> list[int]:
+    """The column of each of ``sections`` in the datasets of a result block."""
+    names = read(block, attributes) if attributes in block else read(hdf, "Geometry/Cross Sections/Attributes")
+    station = "Station" if "Station" in (names.dtype.names or ()) else "RS"
+    column = {(text(r["River"]), text(r["Reach"]), text(r[station])): i for i, r in enumerate(names)}
+    try:
+        return [column[s.key] for s in sections]
+    except KeyError as error:
+        raise ValueError(f"No results for cross-section {error.args[0]}.") from error

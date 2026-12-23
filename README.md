@@ -66,6 +66,7 @@ godot --path viewer -- path\to\model.river
 | Space, `,` `.` | Play or pause, hydrograph speed |
 | `[` `]` | Speed of ripples and tracers |
 | `M` | Water: clear, natural, silty, muddy |
+| `P` | Maximum flood: the highest water of the run everywhere. Play or the time slider returns to the run |
 | `C` | Colour: realistic, depth, velocity, water surface, and water level change when baked with `--compare` |
 | `X` `T` `G` | Cross-sections and cell outlines, tracers, ground |
 | `-` `=` | Vertical exaggeration (1 = true scale) |
@@ -77,9 +78,11 @@ The viewer picks a quality level from the graphics card: low for integrated grap
 
 Depth, velocity and water level are shown in up to ten bands with round edges, light to dark, in the units of the HEC-RAS project; level change runs from blue (lower) to red (higher). Depth, velocity and level colours can be told apart in grey print and by colour-blind people; level change needs colour. `--limit` fixes the top of the scale, so that two models can be compared.
 
+The maximum view (`P`) shows depth, water level and, with `--compare`, the change of the maxima. It uses the maximum HEC-RAS stores for every cross-section and cell, which includes peaks between output times. Packages baked before this have no maxima; bake them again.
+
 The clock shows the date and time of the simulation and the hours since its start. The hydrograph plays fast (the HUD shows the factor) while ripples and tracers move at true speed. Tracers are drawn as short streaks along the flow, longer where the water is faster.
 
-For scripted pictures and timing, after `--`: `--shot out.png`, `--time <seconds>`, `--look x,z,distance,heading,pitch`, `--cam x,y,z,heading,pitch`, `--mode bird|fly|walk`, `--color 0..4`, `--limit <top of the colour scale>`, `--probe <section>`, `--cell <number>`, `--overlay`, `--exaggeration <n>`, `--ground 0`, `--tracers 0`, `--hud 0`, `--quality low|medium|high`, `--sun <heading>,<height>` [deg], `--water clear|natural|silty|muddy`, `--size <width>x<height>` (default 1920x1080), and `--bench <frames>`, which prints frames per second, graphics time per frame, load time and memory.
+For scripted pictures and timing, after `--`: `--shot out.png`, `--time <seconds>`, `--look x,z,distance,heading,pitch`, `--cam x,y,z,heading,pitch`, `--mode bird|fly|walk`, `--color 0..4`, `--limit <top of the colour scale>`, `--maximum`, `--probe <section>`, `--cell <number>`, `--overlay`, `--exaggeration <n>`, `--ground 0`, `--tracers 0`, `--hud 0`, `--quality low|medium|high`, `--sun <heading>,<height>` [deg], `--water clear|natural|silty|muddy`, `--size <width>x<height>` (default 1920x1080), and `--bench <frames>`, which prints frames per second, graphics time per frame, load time and memory.
 
 ## Demo
 
@@ -134,6 +137,7 @@ The tests use trimmed HEC-RAS results in `baker/tests/data/`. Some run the viewe
 | Cross-section shape, widths, elevations | Survey points from HEC-RAS, matched within 1 mm; sections marked `*` were interpolated by HEC-RAS and are labelled |
 | Water level and flow at sections | HEC-RAS results |
 | Bed and water between sections | Interpolated |
+| Maximum flood | HEC-RAS's stored maximum water surface of each section and cell; between them it is drawn like any other moment, although neighbours may peak at different times. Plans without stored maxima use their output times, and the viewer says so |
 | Speed across a section | Estimated from depth and Manning's n, scaled to carry the HEC-RAS flow. On the compound test section it differs from the HEC-RAS flow distribution by 0.06 m/s on average and 0.15 m/s at most |
 | Junction surface | Estimated: HEC-RAS 1D has no geometry there (tinted when cross-sections are shown) |
 | Bridges, inline structures, culverts, gates | Sizes, levels and gate openings from HEC-RAS. Arch culverts are drawn as half ellipses on upright sides, radial gates as a curved leaf that lifts straight |

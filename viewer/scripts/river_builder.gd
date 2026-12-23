@@ -20,6 +20,7 @@ var _land_materials: Array[ShaderMaterial] = []  # beds and ground
 var _face_material := ShaderMaterial.new()  # faces of water where the land is cut
 var _gates: Array[Dictionary] = []  # moving leaves: node, sign, opening series
 var _foams: Array = []  # of weirs and gates: what sizes the foam below them
+var tracers_on := true  # as the user chose; none show at the maximum, where nothing flows
 
 
 func build(river: RiverPackage) -> void:
@@ -96,6 +97,7 @@ func _build_water_faces() -> void:
 
 func update(playback: Playback, delta: float) -> void:
 	var frame := package.frame_of(playback.time)
+	tracers.visible = tracers_on and not package.maximum
 	_move_gates(frame)
 	_set_foam(frame)
 	for material: ShaderMaterial in [water_material, area_material]:
@@ -265,6 +267,9 @@ func _build_structures() -> void:
 func _set_foam(frame: float) -> void:
 	if _foams.is_empty():
 		return
+	if package.maximum:  # the flow at the highest level is not known
+		water_material.set_shader_parameter("foam_count", 0)
+		return
 	var lines := PackedVector4Array()
 	var shapes := PackedVector4Array()
 	var t0 := int(frame)
@@ -290,14 +295,16 @@ func _solid(color: Color, metallic: float, roughness: float) -> StandardMaterial
 	return material
 
 
-## Gate leaves move by the opening HEC-RAS computed.
+## Gate leaves move by the opening HEC-RAS computed; in the maximum view they stand at their widest.
 func _move_gates(frame: float) -> void:
 	for gate: Dictionary in _gates:
 		var opening: Array = gate["opening"]
-		var t0 := int(frame)
-		var t1 := mini(t0 + 1, opening.size() - 1)
+		var open: float = opening.max()
+		if not package.maximum:
+			var t0 := int(frame)
+			open = lerpf(opening[t0], opening[mini(t0 + 1, opening.size() - 1)], frame - t0)
 		var node: MeshInstance3D = gate["node"]
-		node.position.y = gate["sign"] * lerpf(opening[t0], opening[t1], frame - t0)
+		node.position.y = gate["sign"] * open
 
 
 func _build_overlay() -> void:

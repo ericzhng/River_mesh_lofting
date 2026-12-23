@@ -55,6 +55,8 @@ static func of(package: RiverPackage, mode: int, limit := 0.0) -> ColorMap:
 			scale.title = "depth"
 			scale.unit = "ft" if us else "m"
 	scale._per_metre = per_metre
+	if package.maximum:
+		scale.title = "max. " + scale.title
 	return scale
 
 

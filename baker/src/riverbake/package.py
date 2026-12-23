@@ -329,9 +329,9 @@ def lanes(scene: Scene) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 
 
 def _stride(model: Model) -> int:
-    """Keep every how many output times, so that they fit a texture."""
+    """Keep every how many output times, so that they and a row of maxima fit a texture."""
     rows = _cell_layout(model)[1] if model.areas else 1
-    return max(1, int(np.ceil(len(model.results.time_s) * rows / MAX_TEXTURE)))
+    return max(1, int(np.ceil(len(model.results.time_s) * rows / max(MAX_TEXTURE - rows, 1))))
 
 
 def _cell_layout(model: Model) -> tuple[int, int]:
@@ -342,7 +342,10 @@ def _cell_layout(model: Model) -> tuple[int, int]:
 
 
 def results_arrays(model: Model, scene: Scene, z0: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """The two result textures, shaped (times, sections, 4), and the times kept."""
+    """The two result textures, shaped (times + 1, sections, 4), and the times kept.
+
+    The last row is no time: it holds the highest water surface of the run, at rest.
+    """
     res = model.results
     stride = _stride(model)
     if stride > 1:
@@ -350,15 +353,34 @@ def results_arrays(model: Model, scene: Scene, z0: float) -> tuple[np.ndarray, n
     centre = np.array([p.centre_station for p in scene.placement.placed])
 
     if not model.sections:
-        empty = np.zeros((len(res.time_s), 0, 4))[::stride]
-        return empty, empty, res.time_s[::stride]
+        kept = res.time_s[::stride]
+        empty = np.zeros((len(kept) + 1, 0, 4))
+        return empty, empty, kept
 
     def stack(name: str) -> np.ndarray:
         return np.stack([getattr(f, name) for f in scene.flows], axis=1)
 
-    a = np.stack([res.stage - z0, res.flow, stack("velocity"), stack("phi")], axis=-1)
+    a = np.stack([res.stage - z0, res.flow, stack("velocity"), stack("phi")], axis=-1)[::stride]
     b = np.stack([stack("wet_left") - centre, stack("wet_right") - centre, stack("froude"), stack("width")], axis=-1)
-    return a[::stride], b[::stride], res.time_s[::stride]
+    b = b[::stride]
+    peak = res.peak_stage
+    still = [flow.section_flow(s, peak[i : i + 1], np.zeros(1)) for i, s in enumerate(model.sections)]
+    rest = np.zeros(len(still))
+    a_peak = np.column_stack([peak - z0, rest, rest, rest])
+    b_peak = np.column_stack(
+        [
+            np.array([f.wet_left[0] for f in still]) - centre,
+            np.array([f.wet_right[0] for f in still]) - centre,
+            rest,
+            [f.width[0] for f in still],
+        ]
+    )
+    return np.concatenate([a, a_peak[None]]), np.concatenate([b, b_peak[None]]), res.time_s[::stride]
+
+
+def _split(arrays: dict[str, np.ndarray], series: str, peak: str, texture: np.ndarray) -> None:
+    """Store the rows of the output times and the row of maxima after them as two entries."""
+    arrays[series], arrays[peak] = texture[:-1], texture[-1:]
 
 
 def write(model: Model, scene: Scene, path: str | Path, other: Model | None = None) -> Path:
@@ -417,7 +439,8 @@ def write(model: Model, scene: Scene, path: str | Path, other: Model | None = No
         for i, end in enumerate(scene.ends):
             faces.append(_water_face(block.water_face(scene.reaches[end.reach], end.row), f"face_{i}", local, arrays))
     a, b, times = results_arrays(model, scene, z0)
-    arrays["results_a"], arrays["results_b"] = a, b
+    _split(arrays, "results_a", "max_a", a)
+    _split(arrays, "results_b", "max_b", b)
     position, lane_data, lengths = lanes(scene)
     arrays["lanes_position"] = np.stack(
         [position[..., 0] - x0, position[..., 2] - z0, y0 - position[..., 1], position[..., 3]], axis=-1
@@ -430,14 +453,19 @@ def write(model: Model, scene: Scene, path: str | Path, other: Model | None = No
         if model.sections:
             chainage = np.array([placed.chainage for placed in scene.placement.placed])
             theirs = compare.other_stage(model, other, chainage)[:: _stride(model)]
-            arrays["results_c"], found = _changes(theirs - z0, a[..., 0])
+            theirs = np.concatenate([theirs, compare.other_peak(model, other, chainage)[None]])
+            texture, found = _changes(theirs - z0, a[..., 0])
+            _split(arrays, "results_c", "max_c", texture)
             largest = max(largest, found)
         if model.areas:
             theirs = compare.other_cells(model, other)[:: _stride(model)]
+            theirs = np.concatenate([theirs, compare.other_cell_peak(model, other)[None]])
             ours = np.concatenate([area.stage for area in model.areas], axis=1)[:: _stride(model)]
+            ours = np.concatenate([ours, np.concatenate([area.peak_stage for area in model.areas])[None]])
             width, rows = _cell_layout(model)
             texture, found = _changes(theirs - z0, ours - z0)
-            arrays["cells_c"], change_range = _packed(texture, width * rows, around_zero=(0,))
+            texture, change_range = _packed(texture, width * rows, around_zero=(0,))
+            _split(arrays, "cells_c", "cells_max_c", texture)
             largest = max(largest, found)
         comparison = {"name": other.name, "max_change": largest}
 
@@ -483,15 +511,18 @@ def write(model: Model, scene: Scene, path: str | Path, other: Model | None = No
     if cell_layout is not None and other is not None:
         cell_layout["c"] = change_range
 
-    depths = [float((model.results.stage[:, i] - s.elevation.min()).max()) for i, s in enumerate(model.sections)]
+    peaks = model.results.peak_stage if model.sections else np.zeros(0)
+    depths = [float(peak - s.elevation.min()) for peak, s in zip(peaks, model.sections, strict=True)]
     speeds = [float(np.abs(a[..., 2]).max())] if model.sections else []
     stages = [a[..., 0].ravel()] if model.sections else []
     for area in model.areas:
         wet = area.depth > FILM
         if wet.any():
-            depths.append(float(area.depth.max()))
+            peak = area.peak_stage
+            depths.append(float((peak - area.min_z).max()))
             speeds.append(float(np.linalg.norm(area.velocity[wet], axis=1).max()))
             stages.append(area.stage[wet] - z0)
+            stages.append(peak[peak - area.min_z > FILM] - z0)
     stage = np.concatenate(stages) if stages else np.zeros(1)
     surfaces = [m.points for m in scene.meshes.values()] + [m.points for m in scene.areas]
     everything = local(np.concatenate(surfaces))
@@ -506,6 +537,7 @@ def write(model: Model, scene: Scene, path: str | Path, other: Model | None = No
         "time_s": times.tolist(),
         "profiles": model.results.profiles,
         "compare": comparison,
+        "maximum": True,  # max_a and the like: a row of the highest water surface of the run
         "n_sections": len(model.sections),
         "meshes": mesh_names,
         "has_ground": scene.ground is not None,
@@ -732,9 +764,14 @@ def _areas(
     stage = np.concatenate([a.stage for a in model.areas], axis=1)[keep]
     depth = np.concatenate([a.depth for a in model.areas], axis=1)[keep]
     velocity = np.concatenate([a.velocity for a in model.areas], axis=1)[keep]
+    peak = np.concatenate([a.peak_stage for a in model.areas])  # one more row: the maxima, at rest
+    stage = np.concatenate([stage, peak[None]])
+    depth = np.concatenate([depth, np.maximum(peak - np.concatenate([a.min_z for a in model.areas]), 0.0)[None]])
+    velocity = np.concatenate([velocity, np.zeros_like(velocity[:1])])
     wet = depth > FILM
     results = np.stack([stage - z0, velocity[..., 0] * wet, -velocity[..., 1] * wet, depth * wet], axis=-1)
-    arrays["cells_a"], result_range = _packed(results, width * rows, around_zero=(1, 2))
+    texture, result_range = _packed(results, width * rows, around_zero=(1, 2))
+    _split(arrays, "cells_a", "cells_max_a", texture)
     centres = np.concatenate([a.centres for a in model.areas])
     bed = np.concatenate([a.min_z for a in model.areas])
     size = np.concatenate([cell_meshes.radius(a) for a in model.areas])
