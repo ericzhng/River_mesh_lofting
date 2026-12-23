@@ -11,6 +11,7 @@ from .hdf import pieces, read, text
 from .model import Area, Culvert, Gate, Junction, Model, Pier, Reach, Results, Section, Structure
 
 FOOT = 0.3048
+TIME_BLOCK = 32  # output times whose cell velocities are fitted at once, to spare memory
 _SERIES = "Results/Unsteady/Output/Output Blocks/Base Output/Unsteady Time Series"
 _STEADY = "Results/Steady/Output/Output Blocks/Base Output/Steady Profiles"
 _SUMMARY = "Results/Unsteady/Output/Output Blocks/Base Output/Summary Output"
@@ -90,8 +91,11 @@ def _areas(hdf: h5py.File, scale: float, notes: list[str]) -> list[Area]:
             notes.append(f"2D flow area {name} is not shown: the plan has no water levels and face velocities for it.")
             continue
         # Cells beyond the count are placeholders along the perimeter.
-        stage = read(hdf, f"{results}/Water Surface")[:, :count].astype(float) * scale
-        face_velocity = read(hdf, f"{results}/Face Velocity").astype(float) * scale
+        # A value for every cell and time: kept in the single precision HEC-RAS stores, to spare memory.
+        stage = read(hdf, f"{results}/Water Surface")[:, :count].astype(np.float32)
+        stage *= scale
+        face_velocity = read(hdf, f"{results}/Face Velocity").astype(np.float32, copy=False)
+        face_velocity *= scale
         if not (np.isfinite(stage).all() and np.isfinite(face_velocity).all()):
             raise ValueError("Results contain NaN or infinite values; the run probably failed.")
         min_z = read(group, "Cells Minimum Elevation")[:count].astype(float) * scale
@@ -136,17 +140,26 @@ def _cell_velocity(cells: np.ndarray, faces: np.ndarray, normal_velocity: np.nda
         count: Number of computational cells.
 
     Returns:
-        (t, count, 2) velocity.
+        (t, count, 2) velocity, in the precision of ``normal_velocity``.
     """
     normal, length = faces[:, :2], faces[:, 2]
     matrix = np.zeros((count, 2, 2))
-    total = np.zeros((count, len(normal_velocity), 2))
+    sides = []
     for side in (0, 1):
         inside = (cells[:, side] >= 0) & (cells[:, side] < count)
         cell, n, weight = cells[inside, side], normal[inside], length[inside]
         np.add.at(matrix, cell, weight[:, None, None] * n[:, :, None] * n[:, None, :])
-        np.add.at(total, cell, (normal_velocity[:, inside].T * weight[:, None])[:, :, None] * n[:, None, :])
-    return np.asarray(np.einsum("cij,ctj->tci", np.linalg.pinv(matrix), total))
+        sides.append((inside, cell, weight[:, None] * n))
+    inverse = np.linalg.pinv(matrix)
+    velocity = np.zeros((len(normal_velocity), count, 2), np.result_type(normal_velocity.dtype, np.float32))
+    # A few times at once: the sums for all of a long run would take several gigabytes.
+    for start in range(0, len(normal_velocity), TIME_BLOCK):
+        block = normal_velocity[start : start + TIME_BLOCK].astype(float)
+        total = np.zeros((count, len(block), 2))
+        for inside, cell, weighted in sides:
+            np.add.at(total, cell, block[:, inside].T[:, :, None] * weighted[:, None, :])
+        velocity[start : start + TIME_BLOCK] = np.einsum("cij,ctj->tci", inverse, total)
+    return velocity
 
 
 def _sections(hdf: h5py.File, scale: float) -> list[Section]:

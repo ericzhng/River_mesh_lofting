@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -29,6 +29,7 @@ MAX_TEXTURE = 16384
 MAX_VERTICES = 2_000_000
 CELL_WIDTH = 4096
 FILM = 0.001  # cells shallower than this are dry [m]
+TIME_BLOCK = 32  # output times of the cells packed at once, to spare memory
 
 
 @dataclass
@@ -459,8 +460,8 @@ def write(model: Model, scene: Scene, path: str | Path, other: Model | None = No
             chainage = np.array([placed.chainage for placed in scene.placement.placed])
             theirs = compare.other_stage(model, other, chainage)[:: _stride(model)]
             theirs = np.concatenate([theirs, compare.other_peak(model, other, chainage)[None]])
-            texture, found = _changes(theirs - z0, a[..., 0])
-            _split(arrays, "results_c", "max_c", texture)
+            channels, found = _changes(theirs - z0, a[..., 0])
+            _split(arrays, "results_c", "max_c", np.stack(channels, axis=-1))
             largest = max(largest, found)
         if model.areas:
             theirs = compare.other_cells(model, other)[:: _stride(model)]
@@ -468,8 +469,8 @@ def write(model: Model, scene: Scene, path: str | Path, other: Model | None = No
             ours = np.concatenate([area.stage for area in model.areas], axis=1)[:: _stride(model)]
             ours = np.concatenate([ours, np.concatenate([area.peak_stage for area in model.areas])[None]])
             width, rows = _cell_layout(model)
-            texture, found = _changes(theirs - z0, ours - z0)
-            texture, change_range = _packed(texture, width * rows, around_zero=(0,))
+            channels, found = _changes(theirs - z0, ours - z0)
+            texture, change_range = _packed(channels, width * rows, around_zero=(0,))
             _split(arrays, "cells_c", "cells_max_c", texture)
             largest = max(largest, found)
         comparison = {"name": other.name, "max_change": largest}
@@ -526,7 +527,8 @@ def write(model: Model, scene: Scene, path: str | Path, other: Model | None = No
             peak = area.peak_stage
             depths.append(float((peak - area.min_z).max()))
             speeds.append(float(np.linalg.norm(area.velocity[wet], axis=1).max()))
-            stages.append(area.stage[wet] - z0)
+            levels = area.stage[wet]
+            stages.append(np.array([levels.min(), levels.max()], float) - z0)
             stages.append(peak[peak - area.min_z > FILM] - z0)
     stage = np.concatenate(stages) if stages else np.zeros(1)
     surfaces = [m.points for m in scene.meshes.values()] + [m.points for m in scene.areas]
@@ -709,17 +711,16 @@ def _heights(
     }
 
 
-def _changes(theirs: np.ndarray, ours: np.ndarray) -> tuple[np.ndarray, float]:
-    """Texture of the change from ``ours`` to ``theirs`` (NaN where unknown), and the largest change."""
+def _changes(theirs: np.ndarray, ours: np.ndarray) -> tuple[tuple[np.ndarray, ...], float]:
+    """Texture channels of the change from ``ours`` to ``theirs`` (NaN where unknown), and the largest change."""
     change = theirs - ours
     valid = np.isfinite(change)
     change = np.where(valid, change, 0.0)
-    texture = np.stack([change, valid, ours + change, np.zeros_like(change)], axis=-1)
-    return texture, float(np.abs(change).max())
+    return (change, valid, ours + change, np.zeros_like(change)), float(np.abs(change).max())
 
 
 def _packed(
-    values: np.ndarray, width: int, around_zero: tuple[int, ...] = ()
+    channels: Iterable[np.ndarray], width: int, around_zero: tuple[int, ...] = ()
 ) -> tuple[np.ndarray, dict[str, list[float]]]:
     """A 16-bit texture of (times, cells, 4) values, filled up with zeros to whole rows, and their ranges.
 
@@ -727,21 +728,29 @@ def _packed(
     has its own range.
 
     Args:
-        values: (times, cells, 4) finite values.
+        channels: The four channels, each (times, cells) finite values. They are taken one at a time, so a
+            generator holds only one of them in memory.
         width: Texels one output time takes.
         around_zero: Channels whose range is centred so that zero reads back exactly.
 
     Returns:
         (times, width, 4) uint16 values, and ``{"low": [...], "span": [...]}``.
     """
-    low = values.min(axis=(0, 1))
-    span = np.maximum(values.max(axis=(0, 1)) - low, 1e-3)
-    for channel in around_zero:
-        step = max(float(np.abs(values[..., channel]).max()), 1e-3) / 32767.0
-        low[channel], span[channel] = -32767.0 * step, 65535.0 * step
-    raw = np.clip(np.round((values - low) / span * 65535.0), 0, 65535).astype(np.uint16)
-    padded = np.pad(raw, ((0, 0), (0, width - values.shape[1]), (0, 0)))
-    return padded, {"low": low.tolist(), "span": span.tolist()}
+    raw = np.zeros((0, width, 4), np.uint16)
+    low, span = [0.0] * 4, [1.0] * 4
+    for channel, values in enumerate(channels):
+        if channel == 0:
+            raw = np.zeros((len(values), width, 4), np.uint16)
+        if channel in around_zero:
+            step = max(float(np.abs(values).max()), 1e-3) / 32767.0
+            low[channel], span[channel] = -32767.0 * step, 65535.0 * step
+        else:
+            low[channel] = float(values.min())
+            span[channel] = max(float(values.max()) - low[channel], 1e-3)
+        for start in range(0, len(values), TIME_BLOCK):
+            block = (values[start : start + TIME_BLOCK].astype(float) - low[channel]) / span[channel]
+            raw[start : start + TIME_BLOCK, : values.shape[1], channel] = np.clip(np.round(block * 65535.0), 0, 65535)
+    return raw, {"low": low, "span": span}
 
 
 def _areas(
@@ -783,19 +792,26 @@ def _areas(
         first += len(area.cells)
 
     keep = slice(None, None, _stride(model))
-    stage = np.concatenate([a.stage for a in model.areas], axis=1)[keep]
-    depth = np.concatenate([a.depth for a in model.areas], axis=1)[keep]
-    velocity = np.concatenate([a.velocity for a in model.areas], axis=1)[keep]
+    stage = np.concatenate([a.stage[keep] for a in model.areas], axis=1)
     peak = np.concatenate([a.peak_stage for a in model.areas])  # one more row: the maxima, at rest
-    stage = np.concatenate([stage, peak[None]])
-    depth = np.concatenate([depth, np.maximum(peak - np.concatenate([a.min_z for a in model.areas]), 0.0)[None]])
-    velocity = np.concatenate([velocity, np.zeros_like(velocity[:1])])
+    stage = np.concatenate([stage, peak[None].astype(stage.dtype)])
+    bed = np.concatenate([a.min_z for a in model.areas])
+    depth = np.maximum(stage - bed.astype(stage.dtype), 0.0)
     wet = depth > FILM
-    results = np.stack([stage - z0, velocity[..., 0] * wet, -velocity[..., 1] * wet, depth * wet], axis=-1)
-    texture, result_range = _packed(results, width * rows, around_zero=(1, 2))
+
+    def speed(component: int) -> np.ndarray:
+        kept = np.concatenate([a.velocity[keep, :, component] for a in model.areas], axis=1)
+        return np.concatenate([kept, np.zeros_like(kept[:1])])
+
+    def channels() -> Iterator[np.ndarray]:
+        yield stage - z0
+        yield speed(0) * wet
+        yield -speed(1) * wet
+        yield depth * wet
+
+    texture, result_range = _packed(channels(), width * rows, around_zero=(1, 2))
     _split(arrays, "cells_a", "cells_max_a", texture)
     centres = np.concatenate([a.centres for a in model.areas])
-    bed = np.concatenate([a.min_z for a in model.areas])
     size = np.concatenate([cell_meshes.radius(a) for a in model.areas])
     table = np.column_stack([centres[:, 0] - x0, bed - z0, y0 - centres[:, 1], size])
     arrays["cells_centre"] = np.pad(table, ((0, width * rows - len(table)), (0, 0)))

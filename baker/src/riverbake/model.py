@@ -169,7 +169,7 @@ class Area:
     @property
     def depth(self) -> np.ndarray:
         """(t, c) water depth above the lowest ground of each cell [m]."""
-        return np.asarray(np.maximum(self.stage - self.min_z, 0.0))
+        return np.asarray(np.maximum(self.stage - self.min_z.astype(self.stage.dtype), 0.0))
 
 
 @dataclass
