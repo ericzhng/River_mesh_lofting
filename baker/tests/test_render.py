@@ -245,6 +245,23 @@ def test_ray_traced_reflections_draw_without_errors(tmp_path: Path) -> None:
 
 
 @needs_window
+def test_ray_tracing_leaves_the_arrows_whole(tmp_path: Path) -> None:
+    model, scene = load("u06_junction")
+    baked = package.write(copy.deepcopy(model), scene, tmp_path / "u06.river")
+    white = []
+    for rays in ("0", "1"):
+        shot = tmp_path / f"rays{rays}.png"
+        output = _run(str(baked), "--shot", str(shot), "--frames", "20", "--size", "640x360", "--hud", "0",
+                      "--color", "1", "--tracers", "arrows", "--look", "0,0,120,0,-60", "--rays", rays,
+                      "--time", str(model.results.time_s[len(model.results.time_s) // 2]))  # fmt: skip
+        if "cannot trace rays" in output:
+            pytest.skip("this graphics card cannot trace rays")
+        assert shot.is_file(), output
+        white.append(int((_picture(shot).min(axis=-1) > 235).sum()))
+    assert white[0] > 100 and white[1] >= 0.95 * white[0], white
+
+
+@needs_window
 def test_pictures_and_video_from_the_running_app(tmp_path: Path) -> None:
     model, scene = load("demo_confluence")
     baked = package.write(copy.deepcopy(model), scene, tmp_path / "demo.river")
