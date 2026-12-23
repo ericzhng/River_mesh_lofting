@@ -3,6 +3,7 @@ render_mode cull_disabled;
 
 #include "res://shaders/noise.gdshaderinc"
 #include "res://shaders/materials.gdshaderinc"
+#include "res://shaders/photo.gdshaderinc"
 
 uniform bool map_mode = false; // plain grey under data colours
 
@@ -40,6 +41,11 @@ void fragment() {
 	}
 	vec2 bumps;
 	vec3 color = ground_materials(weight, p, dFdx(p), dFdy(p), bumps) * land_tint(v_local.xz);
+	// A photo seen from above says nothing about steep faces.
+	vec4 aerial = aerial_photo(v_local.xz);
+	float shown = aerial.a * (1.0 - steep);
+	color = mix(color, aerial.rgb, shown);
+	bumps *= 1.0 - shown;
 	if (!map_mode) {
 		NORMAL = normalize(NORMAL + (bumps.x * (VIEW_MATRIX * vec4(1.0, 0.0, 0.0, 0.0)).xyz
 				- bumps.y * (VIEW_MATRIX * vec4(0.0, 0.0, 1.0, 0.0)).xyz) * (1.0 - steep) * 0.6);

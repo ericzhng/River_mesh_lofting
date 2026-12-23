@@ -66,6 +66,7 @@ def main(argv: list[str] | None = None) -> int:
     bake.add_argument("--apron", type=float, help="width of the ground beside the channel [m], 0 for none")
     bake.add_argument("--compare", type=Path, help="a second computed plan whose water levels to compare with")
     bake.add_argument("--terrain", type=Path, help="terrain raster (.tif or .vrt) for that ground")
+    bake.add_argument("--image", type=Path, help="aerial photo (.tif, .vrt or with a world file) to lay over the land")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     try:
@@ -74,7 +75,8 @@ def main(argv: list[str] | None = None) -> int:
             layout(model)
             logger.info(summary(model))
             return 0
-        scene = package.build_scene(model, package.Options(args.ds, args.dn, args.interp, args.apron, args.terrain))
+        options = package.Options(args.ds, args.dn, args.interp, args.apron, args.terrain, args.image)
+        scene = package.build_scene(model, options)
         other = read_plan(args.compare) if args.compare else None
         if other is not None and args.compare.name == args.plan.name:
             other.name = str(args.compare.parent.name or args.compare.name)

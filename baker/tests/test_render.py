@@ -129,3 +129,30 @@ def test_shoreline_runs_through_cells_and_dry_cells_stay_dry(tmp_path: Path) -> 
     assert shore[180, 300:314].all() and not shore[180, 327:340].any()
     split = view(470.0, 0.0)  # wet cells below the middle of the picture, dry ones above
     assert split[190:200, 320].all() and not split[160:170, 320].any()
+
+
+@needs_window
+def test_photo_shows_on_the_land_but_not_in_a_map_view(tmp_path: Path) -> None:
+    rasterio = pytest.importorskip("rasterio")
+    model = copy.deepcopy(load("u06_junction")[0])
+    cuts = np.concatenate([s.cut_line for s in model.sections])
+    west, south = cuts.min(axis=0) - 100.0
+    east, north = cuts.max(axis=0) + 100.0
+    picture = tmp_path / "photo.tif"  # magenta: in no texture and on no colour bar
+    width, height = int(east - west), int(north - south)
+    transform = rasterio.transform.from_origin(west, north, 1.0, 1.0)
+    with rasterio.open(picture, "w", driver="GTiff", width=width, height=height, count=3, dtype="uint8",
+                       transform=transform) as data:  # fmt: skip
+        data.write(np.broadcast_to(np.array([220, 20, 220], "uint8")[:, None, None], (3, height, width)))
+    scene = package.build_scene(model, package.Options(image=picture))
+    baked = package.write(model, scene, tmp_path / "u06.river")
+    shares = []
+    for colour in ("0", "1"):
+        shot = tmp_path / f"shot{colour}.png"
+        output = _run(str(baked), "--shot", str(shot), "--frames", "20", "--size", "640x360", "--hud", "0",
+                      "--color", colour, "--look", "0,0,400,0,-89")  # fmt: skip
+        assert shot.is_file(), output
+        assert not [line for line in output.splitlines() if "ERROR" in line], output
+        red, green, blue = np.moveaxis(_picture(shot), -1, 0)
+        shares.append(float(((red - green > 40) & (blue - green > 40)).mean()))
+    assert shares[0] > 0.1 and shares[1] < 0.001, shares

@@ -15,7 +15,7 @@ from typing import Any
 import numpy as np
 import shapely
 
-from . import apron, compare, flow, junction, structures
+from . import apron, compare, flow, junction, photo, structures
 from . import areas as cell_meshes
 from .hecras import FOOT
 from .layout import Layout, layout
@@ -40,6 +40,7 @@ class Options:
     interp: str = "linear"
     apron: float | None = None  # apron width [m]; 0 switches it off
     terrain: str | Path | None = None  # elevation raster for the ground beside the channel
+    image: str | Path | None = None  # aerial photo to lay over the land
 
 
 @dataclass
@@ -59,6 +60,7 @@ class Scene:
     areas: list[cell_meshes.AreaMesh]
     lookup: cell_meshes.Lookup | None
     heights: cell_meshes.Heights | None  # ground under the 2D areas that lie on the terrain
+    photo: photo.Photo | None = None  # aerial photo, hidden where the lowest water stands
 
 
 def build_scene(model: Model, options: Options) -> Scene:
@@ -139,7 +141,7 @@ def build_scene(model: Model, options: Options) -> Scene:
             np.concatenate(rough) if rough else None,
         )
 
-    return Scene(
+    scene = Scene(
         placement,
         cols,
         counts,
@@ -154,6 +156,8 @@ def build_scene(model: Model, options: Options) -> Scene:
         cell_meshes.lookup(model.areas) if model.areas else None,
         cell_meshes.heights(draped, terrain) if draped and terrain is not None else None,
     )
+    scene.photo = _photo(model, scene, options, terrain)
+    return scene
 
 
 def _terrain(model: Model, placement: Layout, options: Options) -> Terrain | None:
@@ -172,6 +176,87 @@ def _terrain(model: Model, placement: Layout, options: Options) -> Terrain | Non
         model.notes.append("Terrain ignored: it does not overlap the model.")
         return None
     return terrain
+
+
+def _photo(model: Model, scene: Scene, options: Options, terrain: Terrain | None) -> photo.Photo | None:
+    """The aerial photo, hidden where water stands at the lowest level of the run."""
+    if options.image is None:
+        return None
+    if scene.placement.synthetic:
+        model.notes.append("Photo ignored: the model has no usable map coordinates.")
+        return None
+    surfaces = [m.points for m in scene.meshes.values()] + [m.points for m in scene.areas]
+    if scene.ground is not None:
+        surfaces.append(scene.ground.points)
+    xy = np.concatenate(surfaces)[:, :2]
+    unit = FOOT if model.units == "US" else 1.0
+    found = photo.read(options.image, unit, (*xy.min(axis=0), *xy.max(axis=0)))
+    if found is None:
+        model.notes.append("Photo ignored: it does not overlap the model.")
+        return None
+    if not photo.fits(found, model.projection):
+        model.notes.append("The photo's projection differs from the model's; it may be misplaced.")
+    if model.sections:
+        _hide_channel(found, model, scene)
+    for area, mesh in zip(model.areas, scene.areas, strict=True):
+        # A cell that is dry at any time shows land at the lowest water.
+        always = area.depth.min(axis=0) > FILM
+        level = np.where(always, area.stage.min(axis=0), 0.0)
+        first = int(mesh.own[0])  # the first vertex is the centre of the area's first cell
+        if mesh.bed:
+            cell = mesh.cell - first
+            weight = mesh.weight * always[cell]
+            total = weight.sum(axis=1)
+            surface = (level[cell] * weight).sum(axis=1) / np.maximum(total, 1e-12)
+            depth = np.where(total > 0, surface - mesh.points[:, 2], -1.0)[mesh.tri]
+            depth[~always[mesh.own[mesh.tri[:, 0]] - first]] = -1.0
+            found.hide_wet(mesh.points[mesh.tri, :2], depth)
+        elif terrain is not None and scene.lookup is not None:
+            _hide_draped(found, scene.lookup, terrain, first, level, always)
+    return found
+
+
+def _hide_channel(found: photo.Photo, model: Model, scene: Scene) -> None:
+    """Hide the photo over the channel bed that is under water at every section's lowest level."""
+    res = model.results
+    every = np.arange(len(model.sections))
+    lowest = res.stage.argmin(axis=0)
+    centre = np.array([p.centre_station for p in scene.placement.placed])
+    level = res.stage[lowest, every]
+    left = np.array([f.wet_left[t] for f, t in zip(scene.flows, lowest, strict=True)]) - centre
+    right = np.array([f.wet_right[t] for f, t in zip(scene.flows, lowest, strict=True)]) - centre
+    for mesh in scene.meshes.values():
+        sec = mesh.sec.astype(int)
+
+        def blend(values: np.ndarray, sec: np.ndarray = sec, weight: np.ndarray = mesh.weight) -> np.ndarray:
+            return np.asarray((values[sec] * weight).sum(axis=1))
+
+        inside = (mesh.d >= blend(left) - 0.02) & (mesh.d <= blend(right) + 0.02)
+        depth = np.where(inside, blend(level) - mesh.z, -1.0)
+        found.hide_wet(mesh.xy[mesh.tri], depth[mesh.tri])
+
+
+def _hide_draped(
+    found: photo.Photo,
+    lookup: cell_meshes.Lookup,
+    terrain: Terrain,
+    first: int,
+    level: np.ndarray,
+    always: np.ndarray,
+) -> None:
+    """Hide the photo over one draped area's terrain that lies under the lowest water."""
+    centres = found.mask_centres()
+    column, row = np.floor((centres - lookup.origin) / lookup.step).astype(int).T
+    rows, columns = lookup.cell.shape
+    inside = (column >= 0) & (column < columns) & (row >= 0) & (row < rows)
+    cell = np.full(len(centres), -1)
+    cell[inside] = lookup.cell[row[inside], column[inside]] - first
+    at = np.flatnonzero((cell >= 0) & (cell < len(always)))
+    at = at[always[cell[at]]]
+    if not at.size:
+        return
+    ground = terrain.sample(centres[at], found.width / found.mask.shape[1])
+    found.mask.ravel()[at[level[cell[at]] - ground > 0]] = 0.0
 
 
 def _routes(model: Model, full: list[Strip], links: dict[tuple[int, int], Strip]) -> list[Strip]:
@@ -425,12 +510,24 @@ def write(model: Model, scene: Scene, path: str | Path, other: Model | None = No
         "lookup": lookup,
         "heights": heights,
     }
+    picture, pictures = None, {}
+    if scene.photo is not None:
+        aerial = scene.photo
+        picture = {
+            "origin": [float(aerial.west - x0), float(y0 - aerial.north)],
+            "size": [float(aerial.width), float(aerial.height)],
+            "pixels": [aerial.rgb.shape[1], aerial.rgb.shape[0]],
+        }
+        pictures["photo.dxt1"], pictures["photo_mask.png"] = aerial.encode()
+    manifest["photo"] = picture
     path.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=3) as archive:
         archive.writestr("manifest.json", json.dumps(manifest))
         for name, array in arrays.items():
             kind = "<u2" if array.dtype == np.uint16 else "<i4" if name.endswith("index") else "<f4"
             archive.writestr(f"{name}.bin", np.ascontiguousarray(array, dtype=kind).tobytes())
+        for name, data in pictures.items():
+            archive.writestr(name, data)
     return path
 
 

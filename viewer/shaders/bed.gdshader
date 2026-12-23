@@ -3,6 +3,7 @@ render_mode cull_disabled;
 
 #include "res://shaders/noise.gdshaderinc"
 #include "res://shaders/materials.gdshaderinc"
+#include "res://shaders/photo.gdshaderinc"
 #include "res://shaders/results.gdshaderinc"
 #include "res://shaders/cells.gdshaderinc"
 
@@ -46,6 +47,11 @@ void fragment() {
 	weight[CONCRETE] += wall;
 	vec2 bumps;
 	vec3 color = ground_materials(weight, p, dFdx(p), dFdy(p), bumps) * land_tint(v_local.xz);
+	// Banks above the lowest water carry the photo, like the ground beside them.
+	vec4 aerial = aerial_photo(v_local.xz);
+	float shown = aerial.a * (1.0 - rock - wall);
+	color = mix(color, aerial.rgb, shown);
+	bumps *= 1.0 - shown;
 	float wet = 1.0 - smoothstep(0.03, 0.3, v_above); // the bed, and the bank just above the water
 	color *= mix(1.0, 0.65, wet);
 	if (!map_mode) {

@@ -43,6 +43,7 @@ Compute an unsteady or steady plan in HEC-RAS, then:
 | `--compare` | A second computed plan of the same river, for before-and-after studies: adds a "water level change" colour mode (its level minus this plan's) and its level in the section panel |
 | `--terrain` | Terrain raster (`.tif` or `.vrt`, such as the one HEC-RAS uses) for the ground beside the channel and inside 2D cells, in the project's coordinates and units |
 | `--apron` | Width of the ground drawn beyond the sections [m]; `0` for none |
+| `--image` | Aerial photo to lay over the land: a north-up GeoTIFF or VRT (or an image with a world file) with 8-bit colour, in the project's coordinates. Stored with up to 8,192 pixels a side |
 
 ## View it
 
@@ -93,6 +94,13 @@ baker\.venv\Scripts\python demo\confluence\make_terrain.py demo\confluence\model
 baker\.venv\Scripts\riverbake bake demo\confluence\model\confluence.p01.hdf --terrain demo\confluence\model\terrain.tif -o dist\confluence_terrain.river
 ```
 
+For an aerial photo, paint a made-up one over that terrain and add `--image`:
+
+```powershell
+baker\.venv\Scripts\python demo\confluence\make_photo.py demo\confluence\model\terrain.tif -o demo\confluence\model\photo.tif
+baker\.venv\Scripts\riverbake bake demo\confluence\model\confluence.p01.hdf --terrain demo\confluence\model\terrain.tif --image demo\confluence\model\photo.tif -o dist\confluence_terrain.river
+```
+
 ## Build the app
 
 Install the Godot export templates (Editor → Manage Export Templates), then:
@@ -130,6 +138,7 @@ The tests use trimmed HEC-RAS results in `baker/tests/data/`. Some run the viewe
 | 2D velocity | One vector per cell, fitted to the HEC-RAS velocities normal to its faces |
 | Ground inside 2D cells | The terrain raster if one is given (`--terrain`), so the shoreline is as detailed as the raster (read at up to 4,096 points a side); otherwise flat between the cell corners and a centre estimated from them and the cell's lowest point |
 | Ground beyond the sections | The terrain raster if one is given, eased into the bank heights next to the channel and thinned where it is flat (within a few centimetres, more on very rough ground); otherwise decoration only |
+| Aerial photo (`--image`) | Placed by its own map coordinates. Hidden where water stands at the lowest level of the run, because a photo shows water there; not shown on steep faces or in the data colour modes |
 | Grass, mud, gravel, rock and concrete | Decoration, chosen by slope and Manning's n: not a record of what covers the ground ([texture sources](viewer/textures/SOURCES.md)) |
 
 ## Limits

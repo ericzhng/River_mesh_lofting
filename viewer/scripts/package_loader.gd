@@ -32,6 +32,8 @@ var cells_texture_c: ImageTexture
 var centre_texture: ImageTexture
 var lookup_texture: ImageTexture
 var heights_texture: ImageTexture  # ground under the areas that lie on a terrain; null without one
+var photo_texture: ImageTexture  # aerial photo of the land; null without one
+var photo_mask_texture: ImageTexture  # where the photo shows
 var cell_edges: Dictionary = {}  # mesh name -> PackedVector3Array of side ends
 var _lookup: PackedInt32Array
 var _width := 0  # cells in one texture row
@@ -43,6 +45,8 @@ var lane_count := 0
 var lane_samples := 0
 
 var _raw := {}  # entry name -> bytes, between read() and unpack()
+var _photo: Image  # decoded by read()
+var _photo_mask: Image
 
 
 static func load_file(path: String) -> RiverPackage:
@@ -68,6 +72,21 @@ func read(path: String) -> void:
 		_raw[entries[i]] = zip.read_file(entries[i])
 		progress = float(i + 1) / entries.size()
 	zip.close()
+	if manifest.get("photo") != null:
+		_read_photo()
+
+
+## The photo comes compressed for the graphics card, with its mipmaps; its mask as a PNG file.
+func _read_photo() -> void:
+	var pixels: Array = manifest["photo"]["pixels"]
+	_photo = Image.create_from_data(int(pixels[0]), int(pixels[1]), true, Image.FORMAT_DXT1,
+			_raw["photo.dxt1"])
+	_photo_mask = Image.new()
+	if _photo == null or _photo.is_empty() or _photo_mask.load_png_from_buffer(_raw["photo_mask.png"]) != OK:
+		error = "The aerial photo of this package cannot be read"
+		return
+	_photo_mask.convert(Image.FORMAT_L8)
+	_photo_mask.generate_mipmaps()
 
 
 ## Make the textures and meshes of what read() read; does nothing after an error.
@@ -106,6 +125,11 @@ func unpack() -> void:
 	if lane_count > 0:
 		lanes_position = _texture(_bytes("lanes_position"), lane_samples, lane_count)
 		lanes_data = _texture(_bytes("lanes_data"), lane_samples, lane_count)
+	if _photo != null:
+		photo_texture = ImageTexture.create_from_image(_photo)
+		photo_mask_texture = ImageTexture.create_from_image(_photo_mask)
+		_photo = null
+		_photo_mask = null
 	_raw.clear()
 
 

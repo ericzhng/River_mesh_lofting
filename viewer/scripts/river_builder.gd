@@ -61,6 +61,7 @@ func build(river: RiverPackage) -> void:
 		material.shader = preload("res://shaders/ground.gdshader")
 		_land_materials.append(material)
 		_set_ground_textures(material)
+		_set_photo(material)
 		ground_node = _instance(river.ground, material)
 		_add_body(river.ground)
 	_build_structures()
@@ -107,6 +108,7 @@ func _bed_material(kind: String) -> ShaderMaterial:
 		var material := ShaderMaterial.new()
 		material.shader = preload("res://shaders/bed.gdshader")
 		_set_ground_textures(material)
+		_set_photo(material)
 		if kind == "area":
 			material.set_shader_parameter("cells", true)
 			_set_cells(material)
@@ -120,6 +122,16 @@ func _bed_material(kind: String) -> ShaderMaterial:
 func _set_ground_textures(material: ShaderMaterial) -> void:
 	material.set_shader_parameter("ground_colour", preload("res://textures/ground_colour.jpg"))
 	material.set_shader_parameter("ground_normal", preload("res://textures/ground_normal.jpg"))
+
+
+func _set_photo(material: ShaderMaterial) -> void:
+	if package.photo_texture == null:
+		return
+	var found: Dictionary = package.manifest["photo"]
+	material.set_shader_parameter("photo", package.photo_texture)
+	material.set_shader_parameter("photo_mask", package.photo_mask_texture)
+	material.set_shader_parameter("photo_map",
+			Vector4(found["origin"][0], found["origin"][1], found["size"][0], found["size"][1]))
 
 
 func _set_results(material: ShaderMaterial) -> void:
