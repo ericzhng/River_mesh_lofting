@@ -16,6 +16,7 @@ var cell_tracer_process := ShaderMaterial.new()
 var tracers := Node3D.new()
 var overlay := Node3D.new()
 var ground_node: MeshInstance3D
+var solids: Array = []  # [node, RayReflections kind] of what the water can mirror
 var bodies := Node3D.new()  # unscaled collision shapes for walking
 
 var _bed_materials := {}  # mesh kind -> ShaderMaterial
@@ -57,7 +58,7 @@ func build(river: RiverPackage) -> void:
 	for mesh_name: String in river.meshes:
 		var mesh: ArrayMesh = river.meshes[mesh_name]
 		if not draped.has(mesh_name):
-			_instance(mesh, _bed_material(river.mesh_kinds[mesh_name]))
+			solids.append([_instance(mesh, _bed_material(river.mesh_kinds[mesh_name])), RayReflections.BED])
 			_add_body(mesh)
 		var water := _instance(mesh, area_material if river.mesh_kinds[mesh_name] == "area" else water_material)
 		water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -69,12 +70,14 @@ func build(river: RiverPackage) -> void:
 		_set_ground_textures(material)
 		_set_photo(material)
 		ground_node = _instance(river.ground, material)
+		solids.append([ground_node, RayReflections.GROUND])
 		_add_body(river.ground)
 		if river.sides != null:
 			var sides := MeshInstance3D.new()
 			sides.mesh = river.sides
 			sides.material_override = _solid(Color(0.33, 0.27, 0.21), 0.0, 1.0)
 			ground_node.add_child(sides)  # hidden with the ground
+			solids.append([sides, RayReflections.SIDES])
 	_build_structures()
 	_build_overlay()
 	add_child(overlay)
@@ -133,6 +136,20 @@ func set_pixel_scale(scale_: float) -> void:
 	for child in arrows.get_children() + tracers.get_children():
 		var particles := child as GPUParticles3D
 		(particles.draw_pass_1.surface_get_material(0) as ShaderMaterial).set_shader_parameter("pixel_scale", scale_)
+
+
+## Trial: mirror the ray-traced image in the water, or none. The water then writes its depth, so that the
+## rays start on it.
+func set_rays(image: Texture2D) -> void:
+	var plain: Shader = preload("res://shaders/water.gdshader")
+	var shader := plain
+	if image != null:
+		shader = Shader.new()
+		shader.code = plain.code.replace("depth_draw_opaque", "depth_draw_always")
+	for material: ShaderMaterial in [water_material, area_material]:
+		material.shader = shader
+		material.set_shader_parameter("rays", image)
+		material.set_shader_parameter("rays_on", image != null)
 
 
 ## The colour bands of the data view in use.
@@ -279,10 +296,11 @@ func _build_structures() -> void:
 	for structure: Dictionary in package.manifest["structures"]:
 		if structure.has("foam") and _foams.size() < MAX_FOAMS:
 			_foams.append(structure["foam"])
-		_instance(package.solids[structure["mesh"]], concrete)
+		solids.append([_instance(package.solids[structure["mesh"]], concrete), RayReflections.CONCRETE])
 		for gate: Dictionary in structure["gates"]:
 			var node := _instance(package.solids[gate["mesh"]], steel)
 			_gates.append({"node": node, "sign": float(gate["sign"]), "opening": gate["opening"]})
+			solids.append([node, RayReflections.STEEL])
 
 
 ## Foam below weirs and gates: longer and denser the more the water drops while it flows. An estimate, for

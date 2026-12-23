@@ -4,7 +4,7 @@ extends Node3D
 ## [--cell n] [--overlay] [--maximum] [--long-profile] [--exaggeration k] [--ground 0] [--tracers 0|arrows] [--frames n] [--bench n]
 ## [--size WxH] [--quality low|medium|high] [--sun heading,height] [--hud 0]
 ## [--water clear|natural|silty|muddy] [--limit top-of-colour-scale] [--view saved-view]
-## [--figure out.png] [--tour out.mp4|avi] [--seconds view-to-view] [--title t]
+## [--figure out.png] [--tour out.mp4|avi] [--seconds view-to-view] [--title t] [--rays 1]
 
 const WARM_UP := 60  # frames drawn before a timing starts
 const REST_AFTER := 30  # frames without a change before drawing stops
@@ -42,6 +42,8 @@ var _path := ""  # of the package shown
 var _opening := ""  # of the one being read
 var _export: Export  # while a picture or a video is made
 var _stop_export := false
+var _rays: RayReflections  # trial: ray-traced reflections; null when off
+var _want_rays := false
 
 
 func _ready() -> void:
@@ -173,6 +175,7 @@ func _finish_reading() -> void:
 
 
 func _exit_tree() -> void:
+	_drop_rays()
 	if _reading != null:
 		_reader.wait_to_finish()
 
@@ -185,6 +188,7 @@ func _show(loaded: RiverPackage) -> void:
 			return
 		OS.alert(loaded.error, "River Viewer")
 		return
+	_drop_rays()  # they hold the meshes of the package before
 	if builder != null:
 		builder.bodies.queue_free()
 		builder.queue_free()
@@ -205,6 +209,9 @@ func _show(loaded: RiverPackage) -> void:
 	_set_color_mode(_color_mode)  # the new water material starts realistic
 	builder.set_water(scenery.water)
 	builder.set_reflections(Scenery.REFLECTIONS[scenery.quality])
+	_want_rays = _want_rays or _options.get("rays", "0") == "1"
+	if _want_rays:
+		_start_rays()
 	_load_seconds = (Time.get_ticks_usec() - _read_since) / 1e6
 	# What could not be read is said on opening; not in scripted pictures.
 	hud.notes.visible = not (package.manifest["notes"].is_empty() or _unattended())
@@ -308,6 +315,35 @@ func _set_quality(level: int) -> void:
 		builder.set_reflections(Scenery.REFLECTIONS[scenery.quality])
 
 
+## Trial: ray-traced reflections on or off, where the card can trace rays.
+func _set_rays(on: bool) -> void:
+	_want_rays = on
+	_drop_rays()
+	if on:
+		_start_rays()
+
+
+func _start_rays() -> void:
+	if not RayReflections.supported():
+		push_warning("This graphics card or driver cannot trace rays; the water keeps its usual reflections.")
+		return
+	_rays = RayReflections.new()
+	_rays.setup(builder.solids, package)
+	scenery.light_rays(_rays)
+	scenery.set_effect(_rays)
+	builder.set_rays(_rays.texture)
+
+
+func _drop_rays() -> void:
+	if _rays == null:
+		return
+	scenery.set_effect(null)
+	if builder != null:
+		builder.set_rays(null)
+	_rays.dispose()
+	_rays = null
+
+
 func _turn_sun(heading: float, height: float) -> void:
 	scenery.turn_sun(heading, height)
 	scenery.save_settings()
@@ -365,6 +401,8 @@ func _process(delta: float) -> void:
 	scenery.set_plan(rig.mode == CameraRig.Mode.MAP)
 	scenery.focus(rig.viewing_distance())
 	builder.set_view_distance(rig.viewing_distance())
+	if _rays != null:
+		scenery.light_rays(_rays)
 	hud.update(rig, _color_mode)
 	_frame += 1
 	if _options.has("at") and _frame == 30:
@@ -435,6 +473,7 @@ func _report(frames: int) -> void:
 	var seconds := (Time.get_ticks_usec() - _bench_start) / 1e6
 	print("BENCH ", JSON.stringify({
 		"fps": frames / seconds,
+		"rays_ms": 0.0 if _rays == null else _rays.milliseconds,
 		"gpu_ms": _render_ms["gpu"] / frames,
 		"cpu_ms": _render_ms["cpu"] / frames,
 		"load_s": _load_seconds,
@@ -548,7 +587,7 @@ func _state() -> Dictionary:
 		"overlay": builder.overlay.visible, "has_ground": ground != null,
 		"ground": ground != null and ground.visible, "map": hud.map.visible, "profile": hud.profile.visible,
 		"has_profile": package.n_sections > 0, "flow": builder.tracer_kind, "quality": scenery.quality,
-		"views": views.names(),
+		"views": views.names(), "rays": _rays != null, "can_trace": RayReflections.supported(),
 	}
 
 
@@ -575,6 +614,7 @@ func _do(action: StringName, value: int) -> void:
 		&"profile": hud.show_profile(not hud.profile.visible)
 		&"flow": builder.tracer_kind = value
 		&"quality": _set_quality(value)
+		&"rays": _set_rays(_rays == null)
 		&"sun_turn": _turn_sun(value, 0.0)
 		&"sun_raise": _turn_sun(0.0, value)
 		&"notes": hud.notes.visible = not hud.notes.visible
@@ -722,6 +762,8 @@ func _export_frame(step: float, title: String, marked: bool) -> void:
 	scenery.focus(rig.viewing_distance())
 	builder.set_view_distance(rig.viewing_distance())
 	builder.update(playback, step)
+	if _rays != null:
+		scenery.light_rays(_rays)
 	var figure := _export.figure
 	figure.visible = marked
 	var bands := ColorMap.of(package, _color_mode, float(_limits.get(_color_mode, 0.0))) if _color_mode > 0 else null

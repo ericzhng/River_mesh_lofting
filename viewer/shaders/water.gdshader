@@ -21,6 +21,8 @@ uniform sampler2D ripple_map : filter_linear_mipmap_anisotropic, repeat_enable; 
 uniform vec3 absorption = vec3(0.85, 0.42, 0.34); // what a metre of water takes of each colour
 uniform vec3 body_colour : source_color = vec3(0.008, 0.055, 0.065); // of deep water
 uniform int reflect_steps = 0; // to find banks and structures in the water; 0 mirrors the sky alone
+uniform sampler2D rays : filter_linear, repeat_disable, hint_default_black; // trial: ray-traced mirror image
+uniform bool rays_on = false; // mirror that instead
 uniform int foam_count = 0; // weirs and gates with foam below them
 uniform vec4 foam_line[8]; // the downstream face: x, z of one end and of the other
 uniform vec4 foam_shape[8]; // direction of flow x, z, length [m] and strength of the foam
@@ -192,7 +194,11 @@ void fragment() {
 		SPECULAR = 0.5 * smoothstep(0.0, 0.12, depth); // no hard line of reflection along the shore
 		METALLIC = 0.0;
 		ALPHA = smoothstep(0.0, 0.06, depth);
-		if (reflect_steps > 0 && foam < 0.5) {
+		if (rays_on) {
+			if (foam < 0.5) {
+				RADIANCE = textureLod(rays, SCREEN_UV + slope * strength * 0.7 * fade, 0.0);
+			}
+		} else if (reflect_steps > 0 && foam < 0.5) {
 			RADIANCE = scene_reflection(screen, depth_map, VERTEX, reflect(-VIEW, NORMAL), PROJECTION_MATRIX,
 					INV_PROJECTION_MATRIX, reflect_steps);
 		}
