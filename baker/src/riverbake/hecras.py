@@ -156,7 +156,10 @@ def _structures(
             skipped.add(kind)
             continue
         river, name, rs = text(row["River"]), text(row["Reach"]), text(row["RS"])
-        index = next(k for k, r in enumerate(reaches) if (r.river, r.name) == (river, name))
+        index = next((k for k, r in enumerate(reaches) if (r.river, r.name) == (river, name)), None)
+        if index is None:
+            notes.append(f"{kind} structure at {river} {name} {rs} belongs to no drawn reach.")
+            continue
         upstream = [k for k in reaches[index].sections if _river_station(sections[k].rs) > _river_station(rs)]
         start, count = table[i]["Centerline Profile (Index)"], table[i]["Centerline Profile (Count)"]
         crest = profile[start : start + count]

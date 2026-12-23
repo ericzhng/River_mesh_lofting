@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import shutil
+from pathlib import Path
+
+import h5py
 import numpy as np
 import pytest
 from conftest import DATA, load
@@ -58,3 +62,20 @@ def test_inline_structure_is_found() -> None:
 def test_missing_file_and_steady_plan_fail_clearly(tmp_path) -> None:  # noqa: ANN001
     with pytest.raises(FileNotFoundError):
         read_plan(tmp_path / "nothing.p01.hdf")
+
+
+def altered(tmp_path: Path, fixture: str, dataset: str, field: str, row: int, value: str) -> Path:
+    """A copy of a fixture with one text field of one record replaced."""
+    path = Path(shutil.copy(DATA / f"{fixture}.p01.hdf", tmp_path))
+    with h5py.File(path, "r+") as hdf:
+        records = hdf[dataset][()]
+        records[field][row] = value.encode()
+        hdf[dataset][()] = records
+    return path
+
+
+def test_structure_on_an_unknown_reach_is_reported(tmp_path: Path) -> None:
+    path = altered(tmp_path, "u07_weir", "Geometry/Structures/Attributes", "Reach", 0, "Nowhere")
+    model = read_plan(path)
+    assert not model.structures
+    assert any("belongs to no drawn reach" in note for note in model.notes)
