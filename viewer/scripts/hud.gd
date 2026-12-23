@@ -10,7 +10,7 @@ const HELP := """left-drag rotate    right-drag or Shift-drag pan    wheel zoom 
 1 bird   2 fly   3 walk    W A S D move    Q E down/up    Shift faster    wheel while dragging: fly speed
 Space play/pause    , . hydrograph speed    [ ] ripple speed    - = vertical exaggeration
 C colour mode    X cross-sections and cells    T tracers    G ground    R reset view    O open    H help
-P maximum flood    L quality    M water clear to muddy    ; ' turn the sun (with Shift: lower, higher)"""
+F long profile    P maximum flood    L quality    M water clear to muddy    ; ' turn the sun (with Shift: lower, higher)"""
 
 var units := Units.new()
 var quality := ""  # name of the quality level in use
@@ -20,6 +20,7 @@ var help := Label.new()
 var map := MapView.new()
 var probe := ProbePanel.new()
 var legend := Legend.new()
+var profile := LongProfile.new()  # along the river
 
 var _loading := PanelContainer.new()
 var _loading_label := Label.new()
@@ -49,9 +50,17 @@ func _ready() -> void:
 	_anchor(probe, Vector2(1, 1), Rect2(-474, -482, 460, 420))
 	_anchor(legend, Vector2(1, 0), Rect2(-460, 14, 138, 66))  # left of the map, clear of the panel below
 	map.picked.connect(func(x: float, z: float) -> void: map_picked.emit(x, z))
-	for control: Control in [map, probe, legend]:
+	for control: Control in [map, probe, legend, profile]:
 		root.add_child(control)
 	probe.visible = false
+	profile.visible = false
+	profile.anchor_top = 1.0
+	profile.anchor_bottom = 1.0
+	profile.anchor_right = 1.0
+	profile.offset_left = 14
+	profile.offset_top = -292
+	profile.offset_bottom = -52
+	profile.picked.connect(func(x: float, z: float) -> void: map_picked.emit(x, z))
 
 	var bar := HBoxContainer.new()
 	bar.anchor_top = 1.0
@@ -98,6 +107,29 @@ func _ready() -> void:
 	root.add_child(_loading)
 
 
+## Show or hide the long profile. Models without cross-sections have none.
+func show_profile(on: bool) -> void:
+	profile.visible = on and _package.n_sections > 0
+	help.visible = not profile.visible
+
+
+## The profile runs through the reach of the open section, and stays clear of its panel.
+func _update_profile(rig: CameraRig) -> void:
+	var open := probe.section if probe.visible else -1
+	var wanted := profile.reach
+	if open >= 0 and not profile.sections.has(open):
+		wanted = int(_package.manifest["sections"][open]["reach_index"])
+	if wanted < 0:
+		wanted = 0
+	if wanted != profile.reach:
+		profile.show_reach(wanted)
+	profile.offset_right = -488.0 if probe.visible else -14.0
+	profile.selected = open
+	profile.time = _playback.time
+	profile.here = Vector2(rig.target.x, rig.target.z)
+	profile.queue_redraw()
+
+
 ## Show what is being opened and how far it has got (0 to 1).
 func show_loading(text: String, share: float) -> void:
 	_loading_label.text = text
@@ -133,6 +165,9 @@ func setup(package: RiverPackage, playback: Playback, rig: CameraRig) -> void:
 	_slider.max_value = playback.end
 	_slider.step = 0.0
 	map.setup(package, rig)
+	profile.setup(package, units)
+	profile.visible = false
+	help.visible = true
 	probe.setup(package, units)
 
 
@@ -166,3 +201,5 @@ func update(rig: CameraRig, color_mode: int) -> void:
 	legend.visible = color_mode > 0
 	probe.time = _playback.time
 	probe.queue_redraw()
+	if profile.visible:
+		_update_profile(rig)

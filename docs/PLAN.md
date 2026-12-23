@@ -111,6 +111,8 @@ JSON manifest plus float32, int32 and uint16 arrays; its format number is 3.
 - The maximum flood is one more row of every results table, after the output times, stored in entries
   of its own (`max_a`, `cells_max_a`, ...) which older viewers ignore. The viewer appends them and shows
   that row on request, so no shader knows about it.
+- `long_profile.gd` follows the river from a reach through junctions, preferring the same river, and
+  draws from the values the viewer already holds.
 
 ## Verification
 
@@ -173,7 +175,7 @@ Open gaps against the first plan:
 - [x] Label the section panel's "depth" as maximum depth.
 
 Ideas from the code review, not started:
-- [ ] Long profile panel along a reach.
+- [x] Long profile panel along a reach.
 - [x] Colour mode for the maximum flood extent and depth.
 - [ ] Video export.
 - [ ] Saved views.

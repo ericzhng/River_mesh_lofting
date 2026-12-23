@@ -293,6 +293,18 @@ func probe(section: int, time: float) -> Dictionary:
 	return values
 
 
+## Water surface of one section [m, absolute] at a frame of the results.
+func stage_at(section: int, frame: float) -> float:
+	return _value(results_a, section, 0, frame) + float(manifest["origin"][2])
+
+
+## The second plan's water surface there; NaN where there is none.
+func other_stage_at(section: int, frame: float) -> float:
+	if _value(results_c, section, 1, frame) <= 0.999:
+		return NAN
+	return _value(results_c, section, 2, frame) + float(manifest["origin"][2])
+
+
 ## The second plan's stage of one section at every output time; NaN where there is none.
 func other_series(section: int) -> PackedFloat32Array:
 	var out := PackedFloat32Array()

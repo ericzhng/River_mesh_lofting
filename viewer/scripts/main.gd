@@ -1,7 +1,7 @@
 extends Node3D
 ## River Viewer. Usage: viewer -- [model.river] [--shot out.png] [--time s] [--mode bird|fly|walk]
 ## [--cam x,y,z,heading,pitch] [--look x,z,distance,heading,pitch] [--color 0..4] [--probe n]
-## [--cell n] [--overlay] [--maximum] [--exaggeration k] [--ground 0] [--tracers 0] [--frames n] [--bench n]
+## [--cell n] [--overlay] [--maximum] [--long-profile] [--exaggeration k] [--ground 0] [--tracers 0] [--frames n] [--bench n]
 ## [--size WxH] [--quality low|medium|high] [--sun heading,height] [--hud 0]
 ## [--water clear|natural|silty|muddy] [--limit top-of-colour-scale]
 
@@ -85,7 +85,7 @@ func _parse(args: PackedStringArray) -> Dictionary:
 	var i := 0
 	while i < args.size():
 		var arg := args[i]
-		if arg in ["--overlay", "--maximum"]:
+		if arg in ["--overlay", "--maximum", "--long-profile"]:
 			options[arg.substr(2)] = true
 		elif arg.begins_with("--") and i + 1 < args.size():
 			options[arg.substr(2)] = args[i + 1]
@@ -196,6 +196,8 @@ func _apply_options() -> void:
 		hud.probe.open(int(_options["probe"]))
 	if _options.has("cell"):
 		hud.probe.open_cell(int(_options["cell"]))
+	if _options.has("long-profile"):
+		hud.show_profile(true)
 	if _options.has("overlay"):
 		builder.set_overlay(true)
 	if _options.get("ground", "1") == "0" and builder.ground_node != null:
@@ -442,6 +444,7 @@ func _key(code: Key) -> void:
 		KEY_X: builder.set_overlay(not builder.overlay.visible)
 		KEY_T: builder.tracers_on = not builder.tracers_on
 		KEY_P: _set_maximum(not package.maximum)
+		KEY_F: hud.show_profile(not hud.profile.visible)
 		KEY_G:
 			if builder.ground_node != null:
 				builder.ground_node.visible = not builder.ground_node.visible

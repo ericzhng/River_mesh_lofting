@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import copy
 import json
+import subprocess
 import zipfile
 from pathlib import Path
 
 import numpy as np
 import pytest
 from conftest import load
+from test_package import GODOT, VIEWER
 
 from riverbake import package, structures
 from riverbake.model import Model
@@ -135,3 +138,26 @@ def test_bridges_make_no_foam(tmp_path: Path) -> None:
     with zipfile.ZipFile(package.write(model, scene, tmp_path / "bridge.river")) as archive:
         [entry] = json.loads(archive.read("manifest.json"))["structures"]
     assert "foam" not in entry
+
+
+@pytest.mark.parametrize("name,levels", [("u07_weir", [None, 3.0]), ("u12_bridge", [None, 4.2])])
+def test_package_places_structures_on_a_long_profile(name: str, levels: list[float | None], tmp_path: Path) -> None:
+    model, scene = load(name)
+    [structure] = model.structures
+    with zipfile.ZipFile(package.write(model, scene, tmp_path / "s.river")) as archive:
+        manifest = json.loads(archive.read("manifest.json"))
+    [entry] = manifest["structures"]
+    above = manifest["sections"][structure.after_section]["chainage"]
+    assert entry["chainage"] == pytest.approx(above + structure.distance + 0.5 * structure.width)
+    assert entry["width"] == structure.width
+    low = structure.low_elevation.max() if structure.kind == "bridge" else structure.elevation.min()
+    assert entry["levels"] == pytest.approx([low, levels[1]], abs=1e-5)
+
+
+@pytest.mark.skipif(not GODOT.is_file(), reason="Godot not installed")
+def test_viewer_long_profile_follows_the_river(tmp_path: Path) -> None:
+    model, scene = load("demo_confluence")
+    baked = package.write(copy.deepcopy(model), scene, tmp_path / "demo.river")
+    command = [str(GODOT), "--headless", "--path", str(VIEWER), "--script", "res://tests/profile_test.gd"]
+    run = subprocess.run([*command, "--", str(baked)], capture_output=True, text=True, timeout=90, check=False)
+    assert run.returncode == 0 and "PROFILE ok" in run.stdout, run.stdout + run.stderr

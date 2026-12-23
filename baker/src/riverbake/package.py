@@ -553,6 +553,7 @@ def write(model: Model, scene: Scene, path: str | Path, other: Model | None = No
         },
         "sections": sections,
         "reaches": reaches,
+        "junctions": [{"upstream": j.upstream, "downstream": j.downstream} for j in model.junctions],
         "structures": built,
         "areas": flooded,
         "cells": cell_layout,
@@ -622,11 +623,22 @@ def _structures(
             "reach_index": structure.reach,
             "mesh": name,
             "gates": gates,
+            "chainage": scene.placement.placed[i].chainage + structure.distance + 0.5 * structure.width,
+            "width": structure.width,
+            "levels": _levels(structure),
         }
         if structure.kind == "inline" and i != j:
             entry["foam"] = _foam(model, scene, structure, (i, j), local)
         described.append(entry)
     return described
+
+
+def _levels(structure: Structure) -> list[float]:
+    """For a long profile: a bridge's deck, or an inline structure's crest and the top of its ends [m]."""
+    top = float(structure.elevation.max())
+    if structure.kind == "bridge" and len(structure.low_elevation):
+        return [float(structure.low_elevation.max()), top]
+    return [float(structure.elevation.min()), top]
 
 
 def _foam(

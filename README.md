@@ -62,6 +62,7 @@ godot --path viewer -- path\to\model.river
 | Left click on a cross-section | Profile, water level, flow, velocity, hydrographs |
 | Left click on a 2D cell | Water level, depth, velocity and direction, hydrographs |
 | `W` `A` `S` `D`, `Q` `E`, Shift | Move, down and up, faster |
+| `F` | Long profile of the river through the open cross-section's reach: bed, water, highest water and structures. Click it to go there |
 | Click the overview map | Jump there. The arrow marks the middle of a bird view, or where you stand |
 | Space, `,` `.` | Play or pause, hydrograph speed |
 | `[` `]` | Speed of ripples and tracers |
@@ -82,7 +83,7 @@ The maximum view (`P`) shows depth, water level and, with `--compare`, the chang
 
 The clock shows the date and time of the simulation and the hours since its start. The hydrograph plays fast (the HUD shows the factor) while ripples and tracers move at true speed. Tracers are drawn as short streaks along the flow, longer where the water is faster.
 
-For scripted pictures and timing, after `--`: `--shot out.png`, `--time <seconds>`, `--look x,z,distance,heading,pitch`, `--cam x,y,z,heading,pitch`, `--mode bird|fly|walk`, `--color 0..4`, `--limit <top of the colour scale>`, `--maximum`, `--probe <section>`, `--cell <number>`, `--overlay`, `--exaggeration <n>`, `--ground 0`, `--tracers 0`, `--hud 0`, `--quality low|medium|high`, `--sun <heading>,<height>` [deg], `--water clear|natural|silty|muddy`, `--size <width>x<height>` (default 1920x1080), and `--bench <frames>`, which prints frames per second, graphics time per frame, load time and memory.
+For scripted pictures and timing, after `--`: `--shot out.png`, `--time <seconds>`, `--look x,z,distance,heading,pitch`, `--cam x,y,z,heading,pitch`, `--mode bird|fly|walk`, `--color 0..4`, `--limit <top of the colour scale>`, `--maximum`, `--long-profile`, `--probe <section>`, `--cell <number>`, `--overlay`, `--exaggeration <n>`, `--ground 0`, `--tracers 0`, `--hud 0`, `--quality low|medium|high`, `--sun <heading>,<height>` [deg], `--water clear|natural|silty|muddy`, `--size <width>x<height>` (default 1920x1080), and `--bench <frames>`, which prints frames per second, graphics time per frame, load time and memory.
 
 ## Demo
 
