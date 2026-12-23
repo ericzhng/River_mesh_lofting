@@ -78,7 +78,7 @@ Buttons along the top open a package and hold the view, colour, layer and settin
 | `;` `'` | Turn the sun; with Shift, lower and higher |
 | `R`, `O`, `H` | Reset view, open, key help |
 
-The viewer picks a quality level from the graphics card: low for integrated graphics (lower 3D resolution, no corner shading, water that mirrors the sky alone), high for cards with ray tracing, medium otherwise. At medium and high the water also mirrors the banks and structures that are in the picture. The level, the water and the sun are remembered. In the colour modes the light has no effect on the water: it shows exactly the colours of the legend.
+The viewer picks a quality level from the graphics card: low for integrated graphics (lower 3D resolution, no corner shading, water that mirrors the sky alone), high for cards with ray tracing, medium otherwise. At medium and high the water also mirrors the banks and structures that are in the picture; in low views ripples break the edge between those reflections and the sky into specks. The level, the water and the sun are remembered. In the colour modes the light has no effect on the water: it shows exactly the colours of the legend.
 
 Depth, velocity and water level are shown in up to ten bands with round edges, light to dark, in the units of the HEC-RAS project; level change runs from blue (lower) to red (higher). Depth, velocity and level colours can be told apart in grey print and by colour-blind people; level change needs colour. `--limit` fixes the top of the scale, so that two models can be compared.
 

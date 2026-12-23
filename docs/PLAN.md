@@ -153,7 +153,20 @@ before and after each step.
   100,000-cell model included.
 - [x] 5. Reading values: one colour table, maximum flood, long profile, arrows, date and time, toolbar.
 - [x] 6. Saved views, map view, pictures up to 8K with title and scale bar, videos.
-- [ ] 7. Ray tracing trial: ray-traced reflections, kept only if preferred and fast enough.
+- [ ] 7. Ray tracing trial: ray-traced reflections, kept only if preferred and fast enough. Tried; the
+  decision is open.
+
+The trial of step 7 is on the local branch `rt-trial`, not merged, with a setting and `--rays 1`.
+- A compositor effect traces, for a half-size image, one mirrored ray against bed, ground and structures
+  and one ray from the hit towards the sun; the water mirrors that image. Ray queries do not work in Godot
+  4.8, so it uses a ray tracing pipeline.
+- On the RTX 3080 at 2560×1440, High: under 0.6 ms a frame, 196 to 276 frames per second on the views
+  compared. Resizing, opening models one after another, switching it off and on and 4K and 8K pictures
+  raised no errors; the exported app runs it.
+- The pictures differ little. Far reflections under a bridge are smoother; elsewhere the two are hard to
+  tell apart, and the waterline along a bank is a little more ragged.
+- It needs Vulkan and a card with ray tracing, Godot marks these functions experimental, and the water
+  has to write its depth while it is on.
 
 ## Limits
 
@@ -179,6 +192,7 @@ Testing:
   surveyed terrain or a photo of a real river.
 - Water reflections show only what is in the picture: a bank outside it, or hidden behind something,
   is mirrored as sky.
+- In low views, ripples break the edge between a reflected bank or wall and the sky into specks.
 
 Pictures and videos:
 - Cross-section lines and cell outlines stay one pixel wide, thin in large pictures.
