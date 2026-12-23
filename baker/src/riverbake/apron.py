@@ -141,6 +141,8 @@ def _draped(
     x0, y0, x1, y1 = domain.bounds
     spacing = max(terrain.resolution, float(np.sqrt((x1 - x0) * (y1 - y0) / TERRAIN_SAMPLES)), 1.0)
     coarse = float(np.clip(width / 10.0, 10.0, 40.0))  # flat land still has a point this often
+    # But on much land those points alone would use up the mesh, and it would be cut down with holes in it.
+    coarse = max(coarse, float(np.sqrt(domain.area / (MAX_TERRAIN_POINTS / 8))))
     stride = 2 ** max(int(np.log2(coarse / spacing)), 0)
     columns, rows = (np.ceil(np.array([x1 - x0, y1 - y0]) / (spacing * stride)).astype(int)) * stride + 1
     gx, gy = np.meshgrid(x0 + spacing * np.arange(columns), y0 + spacing * np.arange(rows))
