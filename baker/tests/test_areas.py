@@ -48,6 +48,16 @@ def test_cell_velocity_recovers_a_uniform_flow() -> None:
     np.testing.assert_allclose(found[:, 0], wanted, atol=1e-12)
 
 
+def test_cell_velocity_of_a_long_run_stays_in_single_precision() -> None:
+    angle = np.linspace(0.0, 2.0 * np.pi, 6, endpoint=False) + 0.3
+    faces = np.column_stack([np.cos(angle), np.sin(angle), np.ones(6)])
+    cells = np.column_stack([np.zeros(6, dtype=int), np.full(6, 7)])
+    wanted = np.random.default_rng(1).uniform(-2.0, 2.0, (100, 2))  # more times than are fitted at once
+    found = _cell_velocity(cells, faces, (wanted @ faces[:, :2].T).astype(np.float32), 1)
+    assert found.dtype == np.float32 and found.shape == (100, 1, 2)
+    np.testing.assert_allclose(found[:, 0], wanted, atol=1e-6)
+
+
 @pytest.mark.parametrize("name", ["r11_island", "c06_network"])
 def test_mesh_covers_every_cell(name: str) -> None:
     model, scene = load(name)
@@ -200,7 +210,7 @@ def test_sixteen_bit_results_keep_levels_within_a_millimetre() -> None:
     values = rng.uniform([0.0, -3.0, -3.0, 0.0], [100.0, 3.0, 3.0, 40.0], (3, 500, 4))
     values[0, 0] = [0.0, 0.0, 0.0, 0.0]
     values[0, 1] = [100.0, 0.0, 0.0, 40.0]
-    raw, ranges = package._packed(values, 512, around_zero=(1, 2))
+    raw, ranges = package._packed(np.moveaxis(values, -1, 0), 512, around_zero=(1, 2))
     assert raw.dtype == np.uint16 and raw.shape == (3, 512, 4) and not raw[:, 500:].any()
     back = np.array(ranges["low"]) + raw[:, :500] / 65535.0 * np.array(ranges["span"])
     np.testing.assert_allclose(back, values, atol=1e-3)
