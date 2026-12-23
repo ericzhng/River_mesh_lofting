@@ -12,7 +12,7 @@ from conftest import DATA, load
 from scipy.interpolate import LinearNDInterpolator
 from scipy.spatial import cKDTree
 
-from riverbake import package
+from riverbake import apron, package
 from riverbake.hecras import read_plan
 from riverbake.junction import footprint
 from riverbake.terrain import Terrain, same_projection
@@ -137,6 +137,20 @@ def test_ground_is_thinned_where_flat_and_keeps_a_dyke(
     assert near_crest.sum() > 100 and np.quantile(error[near_crest], 0.99) < 0.2
     # Far fewer points than the raster has cells under the ground.
     assert len(points) < 0.25 * shapely.area(shapely.buffer(channel, 500.0)) / CELL**2
+
+
+def test_ground_of_much_land_has_no_holes_when_the_points_run_short(
+    tmp_path: Path, extent: tuple[float, float, float, float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(apron, "MAX_TERRAIN_POINTS", 8000)  # fewer than the base grid at its usual spacing
+    model = read_plan(DATA / "u06_junction.p01.hdf")
+    terrain = raster_over(tmp_path, extent)
+    scene = package.build_scene(model, package.Options(terrain=terrain, apron=2000.0))
+    assert scene.ground is not None
+    corners = scene.ground.points[scene.ground.tri, :2]
+    sides = np.linalg.norm(corners - np.roll(corners, 1, axis=1), axis=2)
+    land = shapely.union_all(shapely.polygons(corners)).area
+    assert sides.max() < 3.0 * np.sqrt(land / (8000 / 8))  # a few base spacings, not from hill to hill
 
 
 def test_missing_cells_fall_back_to_the_apron(tmp_path: Path, extent: tuple[float, float, float, float]) -> None:
