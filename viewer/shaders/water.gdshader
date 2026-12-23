@@ -23,6 +23,7 @@ uniform vec3 body_colour : source_color = vec3(0.008, 0.055, 0.065); // of deep 
 uniform int reflect_steps = 0; // to find banks and structures in the water; 0 mirrors the sky alone
 uniform sampler2D rays : filter_linear, repeat_disable, hint_default_black; // ray-traced mirror image
 uniform bool rays_on = false; // mirror that instead
+uniform bool depth_only = false; // the second pass, which only lays down the surface's depth for the rays
 uniform int foam_count = 0; // weirs and gates with foam below them
 uniform vec4 foam_line[8]; // the downstream face: x, z of one end and of the other
 uniform vec4 foam_shape[8]; // direction of flow x, z, length [m] and strength of the foam
@@ -221,5 +222,8 @@ void fragment() {
 		ROUGHNESS = 1.0;
 		SPECULAR = 0.0;
 		ALPHA = smoothstep(0.0, 0.03, depth);
+	}
+	if (depth_only) {
+		ALPHA = 0.0;
 	}
 }

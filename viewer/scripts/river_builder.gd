@@ -113,6 +113,7 @@ func update(playback: Playback, delta: float) -> void:
 	for material: ShaderMaterial in [water_material, area_material]:
 		material.set_shader_parameter("frame", frame)
 		material.set_shader_parameter("flow_time", playback.flow_time)
+	_follow_in_depth_pass()
 	_face_material.set_shader_parameter("frame", frame)
 	for material: ShaderMaterial in _bed_materials.values():
 		material.set_shader_parameter("frame", frame)
@@ -138,18 +139,36 @@ func set_pixel_scale(scale_: float) -> void:
 		(particles.draw_pass_1.surface_get_material(0) as ShaderMaterial).set_shader_parameter("pixel_scale", scale_)
 
 
-## Mirror the ray-traced image in the water, or none. The water then writes its depth, so that the rays
-## start on it.
+## Mirror the ray-traced image in the water, or none. The rays start on the surface, so its depth has to be
+## in the picture: a second, unseen pass lays it down after everything that is see-through. Written by the
+## water itself, it would hide what lies on the water, such as the arrows.
 func set_rays(image: Texture2D) -> void:
-	var plain: Shader = preload("res://shaders/water.gdshader")
-	var shader := plain
+	var surface: Shader = null
 	if image != null:
-		shader = Shader.new()
-		shader.code = plain.code.replace("depth_draw_opaque", "depth_draw_always")
+		surface = Shader.new()
+		var plain: Shader = preload("res://shaders/water.gdshader")
+		surface.code = plain.code.replace("depth_draw_opaque", "depth_draw_always")
 	for material: ShaderMaterial in [water_material, area_material]:
-		material.shader = shader
 		material.set_shader_parameter("rays", image)
 		material.set_shader_parameter("rays_on", image != null)
+		var second: ShaderMaterial = null
+		if image != null:
+			second = ShaderMaterial.new()
+			second.shader = surface
+			second.render_priority = 3  # after the water and the tracers
+		material.next_pass = second
+	_follow_in_depth_pass()
+
+
+## The depth pass shows the same surface as the water: give it the water's values.
+func _follow_in_depth_pass() -> void:
+	for material: ShaderMaterial in [water_material, area_material]:
+		var second := material.next_pass as ShaderMaterial
+		if second == null:
+			continue
+		for uniform: Dictionary in material.shader.get_shader_uniform_list():
+			second.set_shader_parameter(uniform["name"], material.get_shader_parameter(uniform["name"]))
+		second.set_shader_parameter("depth_only", true)
 
 
 ## The colour bands of the data view in use.
