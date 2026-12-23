@@ -51,7 +51,8 @@ def main(argv: list[str] | None = None) -> int:
     bake.add_argument("--ds", type=float, help="row spacing along the river [m]")
     bake.add_argument("--dn", type=float, help="column spacing across the channel [m]")
     bake.add_argument("--interp", choices=["linear", "pchip"], default="linear")
-    bake.add_argument("--apron", type=float, help="ground apron width [m], 0 for none")
+    bake.add_argument("--apron", type=float, help="width of the ground beside the channel [m], 0 for none")
+    bake.add_argument("--terrain", type=Path, help="terrain raster (.tif or .vrt) for that ground")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     try:
@@ -60,7 +61,7 @@ def main(argv: list[str] | None = None) -> int:
             layout(model)
             logger.info(summary(model))
             return 0
-        scene = package.build_scene(model, package.Options(args.ds, args.dn, args.interp, args.apron))
+        scene = package.build_scene(model, package.Options(args.ds, args.dn, args.interp, args.apron, args.terrain))
         out = package.write(model, scene, args.output or Path(f"{model.name}.river"))
     except (FileNotFoundError, ValueError, KeyError, OSError) as error:
         logger.error("error: %s", error)

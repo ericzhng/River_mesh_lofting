@@ -10,7 +10,8 @@ requires-python = ">=3.11"
 dependencies = ["numpy", "scipy", "h5py", "shapely>=2.0"]
 
 [project.optional-dependencies]
-dev = ["pytest", "ruff", "mypy"]
+terrain = ["rasterio"]
+dev = ["pytest", "ruff", "mypy", "rasterio"]
 
 [project.scripts]
 riverbake = "riverbake.cli:main"

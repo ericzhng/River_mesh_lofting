@@ -40,7 +40,8 @@ Compute an **unsteady** plan in HEC-RAS, then:
 |---|---|
 | `--ds`, `--dn` | Mesh spacing along and across the river [m]; chosen from the channel width by default |
 | `--interp pchip` | Smoother bed between sections; default is linear, like HEC-RAS |
-| `--apron` | Width of the plain ground drawn beyond the sections [m]; `0` for none |
+| `--terrain` | Terrain raster (`.tif` or `.vrt`, such as the one HEC-RAS uses) for the ground beside the channel, in the project's coordinates and units |
+| `--apron` | Width of the ground drawn beyond the sections [m]; `0` for none |
 
 ## View it
 
@@ -79,6 +80,13 @@ python demo\confluence\make_demo.py
 baker\.venv\Scripts\riverbake bake demo\confluence\model\confluence.p01.hdf -o dist\confluence.river
 ```
 
+To see a terrain, write a made-up valley around the demo and bake with it:
+
+```powershell
+baker\.venv\Scripts\python demo\confluence\make_terrain.py demo\confluence\model\confluence.p01.hdf -o demo\confluence\model\terrain.tif
+baker\.venv\Scripts\riverbake bake demo\confluence\model\confluence.p01.hdf --terrain demo\confluence\model\terrain.tif -o dist\confluence_terrain.river
+```
+
 ## Build the app
 
 Install the Godot export templates (Editor → Manage Export Templates), then:
@@ -109,11 +117,11 @@ The tests use trimmed HEC-RAS results in `baker/tests/data/`. One test runs the 
 | Bed and water between sections | Interpolated |
 | Speed across a section | Estimated from depth and Manning's n, scaled to carry the HEC-RAS flow. On the compound test section it differs from the HEC-RAS flow distribution by 0.06 m/s on average and 0.15 m/s at most |
 | Junction surface | Estimated: HEC-RAS 1D has no geometry there (tinted when cross-sections are shown) |
-| Ground beyond the sections | Decoration only, not survey data |
+| Ground beyond the sections | The terrain raster if one is given, eased into the bank heights next to the channel; otherwise decoration only |
 
 ## Limits
 
-- 1D networks only: 2D flow areas and terrain rasters are not shown.
+- 1D networks only: 2D flow areas are not shown.
 - Unsteady plans only. Inline structures are drawn as plain blocks; lateral structures, bridges and culverts are not drawn.
 - Tested with HEC-RAS 7.0.2 results.
 - At most 16,384 cross-sections and 16,384 time steps (longer runs are thinned).

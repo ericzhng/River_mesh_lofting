@@ -14,10 +14,12 @@ import numpy as np
 
 from . import apron, flow, junction
 from .geom import right_of
+from .hecras import FOOT
 from .layout import Layout, layout
 from .loft import Columns, Strip, column_counts, columns, join, loft_reaches
 from .mesh import Mesh, from_strip, merge
 from .model import Model
+from .terrain import Terrain
 
 FORMAT = 1
 MAX_TEXTURE = 16384
@@ -32,6 +34,7 @@ class Options:
     dn: float | None = None  # column spacing across the channel [m]
     interp: str = "linear"
     apron: float | None = None  # apron width [m]; 0 switches it off
+    terrain: str | Path | None = None  # elevation raster for the ground beside the channel
 
 
 @dataclass
@@ -92,14 +95,34 @@ def build_scene(model: Model, options: Options) -> Scene:
         meshes[f"reach:{k}"] = from_strip(strip)
 
     ground = None
-    apron_width = options.apron if options.apron is not None else float(np.clip(3.0 * width, 30.0, 300.0))
+    terrain = _terrain(model, placement, options)
+    reach_of_land = (3.0, 30.0, 300.0) if terrain is None else (15.0, 500.0, 2000.0)
+    factor, least, most = reach_of_land
+    apron_width = options.apron if options.apron is not None else float(np.clip(factor * width, least, most))
     if apron_width > 0:
         channel = merge(list(meshes.values()))
-        ground = apron.build(junction.footprint(trimmed + patched), channel.points, apron_width)
+        ground = apron.build(junction.footprint(trimmed + patched), channel.points, apron_width, terrain)
 
     return Scene(
         placement, cols, counts, full, meshes, _routes(model, full, links), ground, flow.all_sections(model), ds, dn
     )
+
+
+def _terrain(model: Model, placement: Layout, options: Options) -> Terrain | None:
+    if options.terrain is None:
+        return None
+    if placement.synthetic:
+        model.notes.append("Terrain ignored: the model has no usable map coordinates.")
+        return None
+    terrain = Terrain(options.terrain, FOOT if model.units == "US" else 1.0)
+    if not terrain.same_projection(model.projection):
+        model.notes.append("The terrain's projection differs from the model's; it may be misplaced.")
+    west, south, east, north = terrain.bounds
+    x, y = np.concatenate([s.cut_line for s in model.sections]).T
+    if x.max() < west or x.min() > east or y.max() < south or y.min() > north:
+        model.notes.append("Terrain ignored: it does not overlap the model.")
+        return None
+    return terrain
 
 
 def _routes(model: Model, full: list[Strip], links: dict[tuple[int, int], Strip]) -> list[Strip]:
