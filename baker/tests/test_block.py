@@ -13,6 +13,7 @@ import shapely
 from conftest import load
 
 from riverbake import block, package
+from riverbake.junction import footprint
 from riverbake.mesh import drop_upright
 
 
@@ -33,6 +34,27 @@ def test_land_is_cut_at_every_end_of_the_river(name: str, count: int) -> None:
         ground = shapely.MultiPolygon([shapely.Polygon(p) for p in scene.ground.points[scene.ground.tri, :2]])
         assert not shapely.intersects_xy(ground, *beyond)
         assert shapely.intersects_xy(end.cap, *beyond)
+
+
+def test_cut_leaves_no_hook_where_a_2d_area_widens_the_land() -> None:
+    _, scene = load("u07_weir")
+    strip = scene.reaches[0]
+    width = 30.0
+    line = strip.xy[0]
+    along = (line[-1] - line[0]) / np.linalg.norm(line[-1] - line[0])
+    onward = line.mean(axis=0) - strip.xy[1].mean(axis=0)
+    onward /= np.linalg.norm(onward)
+    # A 2D area beside the river whose land joins the river's and reaches just past the line of the first section.
+    corner = line[-1] + 40.0 * along - 25.0 * onward
+    steps = [(0.0, 0.0), (200.0, 0.0), (200.0, 80.0), (0.0, 80.0)]
+    area = shapely.Polygon([corner + a * along - b * onward for a, b in steps])
+    model, _ = load("u07_weir")
+    end = next(e for e in block.free_ends(model, scene.reaches, width, area) if e.row == 0)
+    land = shapely.difference(shapely.buffer(shapely.union(area, footprint([strip])), width), end.cap)
+    # Nothing is left beyond the line of the section on the area's side.
+    out = line[-1] + 0.5 * onward
+    beyond = shapely.Polygon([out, out + 1000.0 * along, out + 1000.0 * along + 200.0 * onward, out + 200.0 * onward])
+    assert shapely.intersection(land, beyond).area < 1.0
 
 
 def test_sides_reach_one_base_and_follow_the_bed_across_the_river() -> None:
