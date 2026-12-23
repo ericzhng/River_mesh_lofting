@@ -13,6 +13,7 @@ const SCALE: Array[float] = [0.67, 1.0, 1.0]  # 3D resolution, per quality level
 const MSAA: Array[Viewport.MSAA] = [Viewport.MSAA_2X, Viewport.MSAA_4X, Viewport.MSAA_4X]
 const SHADOW_SIZE: Array[int] = [2048, 4096, 8192]
 const REFLECTIONS: Array[int] = [0, 24, 48]  # steps the water searches the picture for what it mirrors
+const PAPER := Color(0.92, 0.92, 0.9)  # around the model in the map view
 
 var quality := Quality.MEDIUM
 var sun_heading := 145.0  # compass direction of the sun [deg]
@@ -23,6 +24,7 @@ var _environment := Environment.new()
 var _sun := DirectionalLight3D.new()
 var _reach := 2000.0  # farthest shadow the model needs [m]
 var _map := false  # the water shows data colours
+var _plan := false  # the camera looks straight down, for a map
 
 
 func _init() -> void:
@@ -34,6 +36,8 @@ func _init() -> void:
 	_environment.sky = sky
 	# Mostly a neutral fill: sky light alone turns shaded walls blue, which reads as water.
 	_environment.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	_environment.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	_environment.background_color = PAPER
 	_environment.ambient_light_sky_contribution = 0.25
 	_environment.ambient_light_color = Color(0.75, 0.73, 0.69)
 	_environment.ambient_light_energy = 0.8
@@ -111,11 +115,19 @@ func set_map(on: bool) -> void:
 	_apply_map()
 
 
+## The map view has a plain background and no haze.
+func set_plan(on: bool) -> void:
+	if on != _plan:
+		_plan = on
+		_apply_map()
+
+
 func _apply_map() -> void:
+	_environment.background_mode = Environment.BG_COLOR if _plan else Environment.BG_SKY
 	_environment.tonemap_mode = Environment.TONE_MAPPER_LINEAR if _map else Environment.TONE_MAPPER_AGX
 	_environment.tonemap_exposure = 1.0 if _map else 1.45
 	_environment.adjustment_enabled = not _map
-	_environment.fog_enabled = not _map
+	_environment.fog_enabled = not _map and not _plan
 	_environment.ssao_enabled = quality != Quality.LOW and not _map
 
 

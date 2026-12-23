@@ -6,7 +6,7 @@ signal map_picked(x: float, z: float)
 
 const COLOR_MODES := ["realistic", "depth", "velocity", "water surface", "water level change"]
 const HELP := """left-drag rotate    right-drag or Shift-drag pan    wheel zoom    click a cross-section or 2D cell for details
-1 bird   2 fly   3 walk    W A S D move    Q E down/up    Shift faster    wheel while dragging: fly speed
+1 bird   2 fly   3 walk   4 map    W A S D move    Q E down/up    Shift faster    wheel while dragging: fly speed
 Space play/pause    , . hydrograph speed    [ ] ripple speed    - = vertical exaggeration
 C colour mode    X cross-sections and cells    T streaks, arrows    G ground    R reset view    O open    H help
 F long profile    P maximum flood    L quality    M water clear to muddy    ; ' turn the sun (with Shift: lower, higher)"""
@@ -22,6 +22,7 @@ var map := MapView.new()
 var probe := ProbePanel.new()
 var legend := Legend.new()
 var profile := LongProfile.new()  # along the river
+var scale_bar := ScaleBar.new()  # in the map view
 
 var _root := Control.new()
 var _notes_text := Label.new()
@@ -71,8 +72,11 @@ func _ready() -> void:
 	_anchor(map, Vector2(1, 0), Rect2(-314, 14, 300, 220))
 	_anchor(probe, Vector2(1, 1), Rect2(-474, -482, 460, 420))
 	_anchor(legend, Vector2(1, 0), Rect2(-460, 14, 138, 66))  # left of the map, clear of the panel below
+	_anchor(scale_bar, Vector2(0, 1), Rect2(14, -96, 244, 40))
+	scale_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	scale_bar.visible = false
 	map.picked.connect(func(x: float, z: float) -> void: map_picked.emit(x, z))
-	for control: Control in [map, probe, legend, profile, notes]:
+	for control: Control in [map, probe, legend, scale_bar, profile, notes]:
 		root.add_child(control)
 	probe.visible = false
 	profile.visible = false
@@ -104,6 +108,8 @@ func _ready() -> void:
 	_slider.value_changed.connect(func(value: float) -> void: _playback.seek(value))
 	bar.add_child(_slider)
 	_clock.custom_minimum_size.x = 300
+	_clock.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))  # the paper of the map is light
+	_clock.add_theme_constant_override("outline_size", 5)
 	bar.add_child(_clock)
 
 	var column := VBoxContainer.new()
@@ -194,6 +200,7 @@ func setup(package: RiverPackage, playback: Playback, rig: CameraRig) -> void:
 	_package = package
 	_playback = playback
 	units.us = package.manifest["units"] == "US"
+	scale_bar.units = units
 	_slider.min_value = playback.start
 	_slider.max_value = playback.end
 	_slider.step = 0.0
@@ -235,6 +242,10 @@ func update(rig: CameraRig, color_mode: int) -> void:
 		lines.append("VERTICAL EXAGGERATION ×%.1f" % rig.exaggeration)
 	info.text = "\n".join(lines)
 	legend.visible = color_mode > 0
+	# The long profile and the key help take its corner.
+	scale_bar.visible = rig.mode == CameraRig.Mode.MAP and not profile.visible and not help.visible
+	if scale_bar.visible:  # this screen's pixels are `scale` times those of the controls
+		scale_bar.show_scale(rig.span / get_viewport().get_visible_rect().size.y * scale.y)
 	probe.time = _playback.time
 	probe.queue_redraw()
 	if profile.visible:

@@ -128,6 +128,13 @@ func set_view_distance(metres: float) -> void:
 		(particles.draw_pass_1.surface_get_material(0) as ShaderMaterial).set_shader_parameter("view_distance", metres)
 
 
+## Pixels of the picture being made for each pixel on the screen: streaks and arrows keep their share of it.
+func set_pixel_scale(scale_: float) -> void:
+	for child in arrows.get_children() + tracers.get_children():
+		var particles := child as GPUParticles3D
+		(particles.draw_pass_1.surface_get_material(0) as ShaderMaterial).set_shader_parameter("pixel_scale", scale_)
+
+
 ## The colour bands of the data view in use.
 func set_scale_bands(bands: ColorMap) -> void:
 	for material: ShaderMaterial in [water_material, area_material, _face_material]:

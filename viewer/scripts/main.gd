@@ -1,5 +1,5 @@
 extends Node3D
-## River Viewer. Usage: viewer -- [model.river] [--shot out.png] [--time s] [--mode bird|fly|walk]
+## River Viewer. Usage: viewer -- [model.river] [--shot out.png] [--time s] [--mode bird|fly|walk|map]
 ## [--cam x,y,z,heading,pitch] [--look x,z,distance,heading,pitch] [--color 0..4] [--probe n]
 ## [--cell n] [--overlay] [--maximum] [--long-profile] [--exaggeration k] [--ground 0] [--tracers 0|arrows] [--frames n] [--bench n]
 ## [--size WxH] [--quality low|medium|high] [--sun heading,height] [--hud 0]
@@ -202,7 +202,7 @@ func _apply_options() -> void:
 	if _options.has("exaggeration"):
 		_set_exaggeration(float(_options["exaggeration"]))
 	if _options.has("mode"):
-		rig.set_mode(["bird", "fly", "walk"].find(_options["mode"]) as CameraRig.Mode)
+		rig.set_mode(maxi(CameraRig.KEYS.find(_options["mode"]), 0) as CameraRig.Mode)
 	if _options.has("look"):
 		var v := _numbers(_options["look"])
 		rig.target.x = v[0]
@@ -318,6 +318,7 @@ func _process(delta: float) -> void:
 		_set_maximum(false)
 	playback.advance(step)
 	builder.update(playback, step)
+	scenery.set_plan(rig.mode == CameraRig.Mode.MAP)
 	scenery.focus(rig.viewing_distance())
 	builder.set_view_distance(rig.viewing_distance())
 	hud.update(rig, _color_mode)
@@ -450,6 +451,7 @@ func _key(code: Key) -> void:
 		KEY_1: rig.set_mode(CameraRig.Mode.BIRD)
 		KEY_2: rig.set_mode(CameraRig.Mode.FLY)
 		KEY_3: rig.set_mode(CameraRig.Mode.WALK)
+		KEY_4: rig.set_mode(CameraRig.Mode.MAP)
 		KEY_SPACE: playback.playing = not playback.playing
 		KEY_COMMA: playback.change_speed(0.5)
 		KEY_PERIOD: playback.change_speed(2.0)
@@ -469,7 +471,7 @@ func _key(code: Key) -> void:
 		KEY_P: _set_maximum(not package.maximum)
 		KEY_F: hud.show_profile(not hud.profile.visible)
 		KEY_G: _toggle_ground()
-		KEY_R: rig.frame_model(builder._bounds())
+		KEY_R: rig.reset(builder._bounds())
 		KEY_O: _dialog.popup_centered_ratio(0.6)
 		KEY_H: hud.toggle_help()
 		KEY_ESCAPE:
@@ -508,7 +510,7 @@ func _do(action: StringName, value: int) -> void:
 		return
 	match action:
 		&"mode": rig.set_mode(value as CameraRig.Mode)
-		&"reset": rig.frame_model(builder._bounds())
+		&"reset": rig.reset(builder._bounds())
 		&"exaggeration": _set_exaggeration(value)
 		&"color": _set_color_mode(value)
 		&"maximum": _set_maximum(not package.maximum)

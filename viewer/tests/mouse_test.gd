@@ -2,7 +2,7 @@ extends SceneTree
 ## Drive the viewer with mouse events: godot --headless --script res://tests/mouse_test.gd -- file
 
 const NEAR := 2.0  # [px]
-const CHECKS := 37  # a script error skips checks without failing, so count them
+const CHECKS := 49  # a script error skips checks without failing, so count them
 
 var _main: Node
 var _rig: CameraRig
@@ -31,6 +31,7 @@ func _run() -> void:
 	_main._set_exaggeration(1.0)
 	_flight()
 	_walking()
+	_map_view()
 	_overview_map()
 	_reopen()
 	_escape()
@@ -127,12 +128,45 @@ func _walking() -> void:
 	_check(_rig.eye.distance_to(eye) > 0.01 and is_equal_approx(_rig.eye.y, eye.y), "walking zoom is level")
 
 
+## The map view: no perspective, so lengths are exact, and the mouse moves and zooms but never turns it.
+func _map_view() -> void:
+	_aim()
+	_rig.set_mode(CameraRig.Mode.MAP)
+	_check(_rig.camera.projection == Camera3D.PROJECTION_ORTHOGONAL, "the map view has no perspective")
+	var window := Vector2(root.get_visible_rect().size)
+	var centre := window / 2.0
+	var per_pixel := _rig.span / window.y
+	var low := _rig.target + Vector3(0, -3, 0)
+	var high := _rig.target + Vector3(60, 40, -80)  # 100 m away in plan, and higher
+	_check(absf(_on_screen(low).distance_to(_on_screen(high)) - 100.0 / per_pixel) < 0.01,
+			"100 m in plan is 100 m on the scale, at any height")
+	var at := centre + Vector2(150, -90)
+	var held: Vector3 = _rig.point_under(at)
+	_wheel(at, MOUSE_BUTTON_WHEEL_UP, 3)
+	_check(_rig.span < per_pixel * window.y and _on_screen(held).distance_to(at) < NEAR,
+			"zoom keeps the point under the cursor")
+	held = _rig.point_under(centre)
+	_drag(centre, Vector2(120, 60), MOUSE_BUTTON_LEFT)
+	_check(_on_screen(held).distance_to(centre + Vector2(120, 60)) < NEAR, "left-drag pans the map")
+	_check(_rig.yaw == 0.0 and absf(_rig.camera.basis.z.dot(Vector3.UP) - 1.0) < 1e-5, "and never turns it")
+	var span := _rig.span
+	_rig.set_mode(CameraRig.Mode.BIRD)
+	_check(absf(_rig.distance * _rig._spread() - span) < 0.01 * span, "the bird view shows as much again")
+	_rig.set_mode(CameraRig.Mode.MAP)
+	_rig.reset(_main.builder._bounds())
+	var bounds: AABB = _main.builder._bounds()
+	_check(root.get_visible_rect().has_point(_on_screen(bounds.position))
+			and root.get_visible_rect().has_point(_on_screen(bounds.end)), "reset shows all of the model")
+	_check(ScaleBar.step(730.0, false) == [500.0, "500 m"] and ScaleBar.step(2600.0, false) == [2000.0, "2 km"]
+			and ScaleBar.step(100.0, true)[1] == "200 ft", "the scale bar takes a round length")
+
+
 ## A click on the overview map takes the arrow, and the view, to that spot.
 func _overview_map() -> void:
 	var centre := Vector2(root.get_visible_rect().size) / 2.0
 	var map: MapView = _main.hud.map
 	var line: Array = _main.package.manifest["reaches"][0]["centerline"]
-	for mode: CameraRig.Mode in [CameraRig.Mode.BIRD, CameraRig.Mode.FLY, CameraRig.Mode.WALK]:
+	for mode: CameraRig.Mode in [CameraRig.Mode.BIRD, CameraRig.Mode.FLY, CameraRig.Mode.WALK, CameraRig.Mode.MAP]:
 		_aim()
 		_rig.set_mode(mode)
 		for part: int in [5, 1]:  # two places along the first reach
@@ -141,7 +175,7 @@ func _overview_map() -> void:
 			_drag(pixel, Vector2.ZERO, MOUSE_BUTTON_LEFT)
 			var arrow := map.global_position + map._to_map(_rig.plan_position())
 			_check(arrow.distance_to(pixel) < NEAR, "%s: the arrow goes to the click" % CameraRig.NAMES[mode])
-			if mode != CameraRig.Mode.BIRD:
+			if mode != CameraRig.Mode.BIRD and mode != CameraRig.Mode.MAP:
 				continue
 			var ground: Variant = _rig._ground_at(spot[0], spot[1])
 			var at := Vector2.INF if ground == null else _on_screen(Vector3(spot[0], ground, spot[1]))

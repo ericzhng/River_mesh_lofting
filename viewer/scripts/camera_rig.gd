@@ -1,31 +1,36 @@
 class_name CameraRig
 extends Node3D
-## Bird (orbit), free flight and walking cameras. Yaw is a compass heading: 0 = north, 90° = east.
-## Mouse, in every mode: left-drag rotates, right- or middle-drag pans, the wheel zooms at the cursor.
+## Bird (orbit), free flight, walking and map cameras. Yaw is a compass heading: 0 = north, 90° = east.
+## Mouse, in every mode: left-drag rotates, right- or middle-drag pans, the wheel zooms at the cursor. The map
+## view looks straight down with north up and without perspective, so there left-drag pans too.
 
 signal clicked(at: Vector2)  # left button pressed and released without dragging
 
-enum Mode { BIRD, FLY, WALK }
+enum Mode { BIRD, FLY, WALK, MAP }
 enum Drag { NONE, ROTATE, PAN }
 
 const EYE_HEIGHT := 1.7  # [m]
-const NAMES := ["bird view", "free flight", "walking"]
+const NAMES := ["bird view", "free flight", "walking", "map view"]
+const KEYS: Array[String] = ["bird", "fly", "walk", "map"]  # in options and saved views
 const CLICK_SLOP := 5.0  # [px] a press that moves less than this is a click
 const TURN := 0.004  # [rad/px]
 const ZOOM := 1.15  # per wheel notch
 const MIN_DISTANCE := 5.0  # [m] closest bird view
+const MIN_SPAN := 10.0  # [m] closest map view
 
 var mode := Mode.BIRD
 var camera := Camera3D.new()
 var exaggeration := 1.0
 var target := Vector3.ZERO  # bird view looks here
 var distance := 500.0
+var span := 1000.0  # map view: metres from the top of the picture to the bottom
 var eye := Vector3.ZERO  # flight and walking position
 var yaw := 0.0
 var pitch := deg_to_rad(-45.0)
 var fly_speed := 30.0
 
 var _bounds := AABB()
+var _far := 6000.0  # of the views with perspective
 var _drag := Drag.NONE
 var _drag_button := MOUSE_BUTTON_NONE
 var _press := Vector2.ZERO
@@ -49,7 +54,18 @@ func frame_model(bounds: AABB) -> void:
 	pitch = deg_to_rad(-50.0)
 	mode = Mode.BIRD
 	fly_speed = clampf(size / 40.0, 5.0, 200.0)
-	camera.far = maxf(6000.0, size * 6.0)
+	_far = maxf(6000.0, size * 6.0)
+	_apply()
+
+
+## Show the whole model again, in the map view if that is in use.
+func reset(bounds: AABB) -> void:
+	if mode != Mode.MAP:
+		frame_model(bounds)
+		return
+	var window := get_viewport().get_visible_rect().size
+	target = bounds.get_center()
+	span = maxf(bounds.size.z, bounds.size.x * window.y / window.x) * 1.15
 	_apply()
 
 
@@ -60,6 +76,21 @@ func direction() -> Vector3:
 func set_mode(next: Mode) -> void:
 	if next == mode:
 		return
+	if next == Mode.MAP:
+		if mode != Mode.BIRD:
+			target = Vector3(eye.x, _bounds.position.y + 20.0, eye.z)
+		span = clampf(viewing_distance() * _spread(), MIN_SPAN, _max_span())
+		yaw = 0.0
+		mode = next
+		_apply()
+		return
+	if mode == Mode.MAP:  # go on from the bird view that shows about the same
+		mode = Mode.BIRD
+		distance = clampf(span / _spread(), MIN_DISTANCE, _max_distance())
+		pitch = deg_to_rad(-50.0)
+		_apply()
+		if next == Mode.BIRD:
+			return
 	if mode == Mode.BIRD:
 		eye = camera.position
 		if next == Mode.WALK:
@@ -78,7 +109,7 @@ func set_mode(next: Mode) -> void:
 ## Move to the plan position picked on the overview map: bird view centres on it, else stand there.
 func jump_to(x: float, z: float) -> void:
 	var ground: Variant = _ground_at(x, z)
-	if mode == Mode.BIRD:
+	if mode == Mode.BIRD or mode == Mode.MAP:
 		target.x = x
 		target.z = z
 		if ground != null:
@@ -105,12 +136,14 @@ func place(position_: Vector3, heading_deg: float, pitch_deg: float) -> void:
 func viewing_distance() -> float:
 	if mode == Mode.BIRD:
 		return distance
+	if mode == Mode.MAP:
+		return span
 	return maxf(eye.y - _bounds.position.y * exaggeration, 40.0)
 
 
 ## Where the overview map puts the arrow: the middle of a bird view, else where the viewer is.
 func plan_position() -> Vector2:
-	var at := target if mode == Mode.BIRD else eye
+	var at := target if mode == Mode.BIRD or mode == Mode.MAP else eye
 	return Vector2(at.x, at.z)
 
 
@@ -131,7 +164,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	var notches := button.factor if button.factor > 0.0 else 1.0
 	match button.button_index:
 		MOUSE_BUTTON_LEFT:
-			var modified := button.shift_pressed or button.ctrl_pressed
+			var modified := button.shift_pressed or button.ctrl_pressed or mode == Mode.MAP
 			_start_drag(Drag.PAN if modified else Drag.ROTATE, button)
 		MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE:
 			_start_drag(Drag.PAN, button)
@@ -173,7 +206,7 @@ func _start_drag(kind: Drag, button: InputEventMouseButton) -> void:
 		var found: Variant = point_under(button.position)
 		if found != null:
 			_grab = found
-		elif mode == Mode.BIRD:
+		elif mode == Mode.BIRD or mode == Mode.MAP:
 			_grab = target * Vector3(1.0, exaggeration, 1.0)
 		else:
 			_grab = camera.position + direction() * fly_speed * 5.0
@@ -215,12 +248,12 @@ func _rotate(step: Vector2) -> void:
 
 ## Move the camera so that the scene follows the cursor.
 func _pan(mouse: Vector2, step: Vector2) -> void:
-	if mode == Mode.BIRD:
+	if mode == Mode.BIRD or mode == Mode.MAP:
 		var from: Variant = _on_level(mouse - step, _grab.y)
 		var to: Variant = _on_level(mouse, _grab.y)
 		if from != null and to != null:
 			var shift: Vector3 = (from - to) * Vector3(1.0, 0.0, 1.0)
-			target += shift.limit_length(distance)
+			target += shift.limit_length(maxf(distance, span))
 		return
 	var furthest := 50.0 if mode == Mode.WALK else camera.far
 	var depth := clampf((_grab - camera.position).dot(direction()), 2.0, furthest)
@@ -245,7 +278,14 @@ func _on_level(mouse: Vector2, level: float) -> Variant:
 func _wheel(mouse: Vector2, notches: float) -> void:
 	var remaining := pow(ZOOM, -notches)  # part of the way to the cursor that is left
 	var found: Variant = point_under(mouse)
-	if mode == Mode.BIRD:
+	if mode == Mode.MAP:
+		var at: Variant = _on_level(mouse, target.y * exaggeration)
+		var next := clampf(span * remaining, MIN_SPAN, _max_span())
+		if at != null:  # what is under the cursor stays there
+			target.x = at.x + (target.x - at.x) * next / span
+			target.z = at.z + (target.z - at.z) * next / span
+		span = next
+	elif mode == Mode.BIRD:
 		var scale_ := Vector3(1.0, exaggeration, 1.0)
 		var centre := target * scale_
 		if found == null:
@@ -270,6 +310,45 @@ func _max_distance() -> float:
 	return _bounds.size.length() * 3.0
 
 
+func _max_span() -> float:
+	return maxf(_bounds.size.length() * 3.0, MIN_SPAN)
+
+
+## Metres of picture height that the views with perspective show for each metre of distance.
+func _spread() -> float:
+	return 2.0 * tan(deg_to_rad(camera.fov) / 2.0)
+
+
+## Where the camera is and what it looks at, for a saved view. `target` is before the exaggeration.
+func view() -> Dictionary:
+	var looked := target
+	var away := distance
+	if mode == Mode.FLY or mode == Mode.WALK:
+		var scale_ := Vector3(1.0, exaggeration, 1.0)
+		var found: Variant = point_under(get_viewport().get_visible_rect().size / 2.0)
+		away = 200.0 if found == null else clampf(camera.position.distance_to(found), MIN_DISTANCE, _max_distance())
+		looked = (eye + direction() * away) / scale_
+	return {
+		"mode": KEYS[mode], "target": [looked.x, looked.y, looked.z], "distance": away, "span": span,
+		"yaw": yaw, "pitch": pitch, "exaggeration": exaggeration,
+	}
+
+
+## Go to a view as view() gives it.
+func set_view(saved: Dictionary) -> void:
+	mode = maxi(KEYS.find(str(saved.get("mode"))), 0) as Mode
+	exaggeration = float(saved.get("exaggeration", 1.0))
+	var looked: Array = saved["target"]
+	target = Vector3(looked[0], looked[1], looked[2])
+	distance = float(saved.get("distance", distance))
+	span = float(saved.get("span", span))
+	yaw = float(saved.get("yaw", 0.0))
+	pitch = float(saved.get("pitch", pitch))
+	if mode == Mode.FLY or mode == Mode.WALK:
+		eye = target * Vector3(1.0, exaggeration, 1.0) - direction() * distance
+	_apply()
+
+
 func _process(delta: float) -> void:
 	var move := Vector2(
 			float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A)),
@@ -281,6 +360,8 @@ func _process(delta: float) -> void:
 	match mode:
 		Mode.BIRD:
 			target += (right * move.x + forward * move.y) * distance * 0.6 * fast * delta
+		Mode.MAP:
+			target += (right * move.x + forward * move.y) * span * 0.6 * fast * delta
 		Mode.FLY:
 			eye += (right * move.x + direction() * move.y + Vector3.UP * rise) * fly_speed * fast * delta
 		Mode.WALK:
@@ -305,6 +386,16 @@ func _ground_at(x: float, z: float) -> Variant:
 
 
 func _apply() -> void:
+	if mode == Mode.MAP:
+		var top := _bounds.end.y * exaggeration + maxf(span * 0.5, 50.0)  # well above all of the model
+		camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+		camera.size = span
+		camera.far = top - _bounds.position.y * exaggeration + 100.0
+		camera.transform = Transform3D(Basis.looking_at(Vector3.DOWN, Vector3.FORWARD),  # north up
+				Vector3(target.x, top, target.z))
+		return
+	camera.projection = Camera3D.PROJECTION_PERSPECTIVE
+	camera.far = _far
 	var position_ := eye
 	if mode == Mode.BIRD:
 		position_ = target * Vector3(1.0, exaggeration, 1.0) - direction() * distance

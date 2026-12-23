@@ -57,8 +57,8 @@ Buttons along the top open a package and hold the view, colour, layer and settin
 
 | Input | Action |
 |---|---|
-| `1` `2` `3` | Bird, fly, walk |
-| Left drag | Rotate: orbit in bird view, look around in flight and walking |
+| `1` `2` `3` `4` | Bird, fly, walk, map (straight down, north up, without perspective, with an exact scale bar) |
+| Left drag | Rotate: orbit in bird view, look around in flight and walking. In the map view: pan |
 | Right drag, middle drag or Shift + left drag | Pan |
 | Wheel | Zoom toward the cursor. In flight or walking, while a button is held: speed |
 | Left click on a cross-section | Profile, water level, flow, velocity, hydrographs |
@@ -85,7 +85,7 @@ The maximum view (`P`) shows depth, water level and, with `--compare`, the chang
 
 The clock shows the date and time of the simulation and the hours since its start. The hydrograph plays fast (the HUD shows the factor) while ripples and tracers move at true speed. Tracers are drawn as short streaks along the flow, longer where the water is faster. For figures, `T` shows arrows instead: they stand at fixed places, point with the flow, grow with its speed and thin out as you zoom out.
 
-For scripted pictures and timing, after `--`: `--shot out.png`, `--time <seconds>`, `--look x,z,distance,heading,pitch`, `--cam x,y,z,heading,pitch`, `--mode bird|fly|walk`, `--color 0..4`, `--limit <top of the colour scale>`, `--maximum`, `--long-profile`, `--probe <section>`, `--cell <number>`, `--overlay`, `--exaggeration <n>`, `--ground 0`, `--tracers 0|arrows`, `--hud 0`, `--quality low|medium|high`, `--sun <heading>,<height>` [deg], `--water clear|natural|silty|muddy`, `--size <width>x<height>` (default 1920x1080), and `--bench <frames>`, which prints frames per second, graphics time per frame, load time and memory.
+For scripted pictures and timing, after `--`: `--shot out.png`, `--time <seconds>`, `--look x,z,distance,heading,pitch`, `--cam x,y,z,heading,pitch`, `--mode bird|fly|walk|map`, `--color 0..4`, `--limit <top of the colour scale>`, `--maximum`, `--long-profile`, `--probe <section>`, `--cell <number>`, `--overlay`, `--exaggeration <n>`, `--ground 0`, `--tracers 0|arrows`, `--hud 0`, `--quality low|medium|high`, `--sun <heading>,<height>` [deg], `--water clear|natural|silty|muddy`, `--size <width>x<height>` (default 1920x1080), and `--bench <frames>`, which prints frames per second, graphics time per frame, load time and memory.
 
 ## Demo
 

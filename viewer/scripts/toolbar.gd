@@ -52,7 +52,7 @@ func fill(title: String) -> void:
 	match title:
 		"View":
 			for i in CameraRig.NAMES.size():
-				_radio(menu, ["Bird view   1", "Fly   2", "Walk   3"][i], &"mode", i, now["mode"] == i)
+				_radio(menu, ["Bird view   1", "Fly   2", "Walk   3", "Map (north up)   4"][i], &"mode", i, now["mode"] == i)
 			_item(menu, "Reset view   R", &"reset")
 			menu.add_separator("Vertical exaggeration   - =")
 			for factor: int in [1, 2, 5, 10]:
