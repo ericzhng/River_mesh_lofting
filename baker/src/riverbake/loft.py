@@ -113,28 +113,43 @@ def zones(section: Section) -> list[tuple[np.ndarray, np.ndarray]]:
     return [(s[i : j + 1], z[i : j + 1]) for i, j in zip(cuts[:-1], cuts[1:], strict=True)]
 
 
-def column_counts(sections: list[Section], dn: float) -> list[int]:
+def column_counts(sections: list[Section], dn: float, coarsen: bool = False) -> tuple[list[int], float]:
     """Column intervals per zone, common to every section.
+
+    Every surveyed point needs a column of its own. Where the points alone come close to ``MAX_COLUMNS`` or
+    pass it, the limit rises to a quarter of it above what they need.
 
     Args:
         sections: All sections.
         dn: Target column spacing in the channel [m]; overbanks use twice this.
+        coarsen: Whether to widen the spacing until the columns fit, instead of raising.
 
     Returns:
-        Four interval counts; 0 for a zone that is empty everywhere.
+        Four interval counts (0 for a zone that is empty everywhere) and the spacing they were made with [m].
+
+    Raises:
+        ValueError: If the sections need more columns than the limit at ``dn`` and ``coarsen`` is off.
     """
-    counts = [0] * ZONES
-    for section in sections:
-        for k, (s, _) in enumerate(zones(section)):
-            if len(s) < 2:
-                continue
-            spacing = dn * (2.0 if k in (0, ZONES - 1) else 1.0)
-            need = max(len(s) - 1, int(np.ceil((s[-1] - s[0]) / spacing)), 1)
-            counts[k] = max(counts[k], need)
-    total = sum(counts)
-    if total > MAX_COLUMNS:
-        raise ValueError(f"{total} columns needed; raise --dn (now {dn:g} m).")
-    return counts
+    pieces = [[s for s, _ in zones(section)] for section in sections]
+
+    def counts(spacing: float) -> list[int]:
+        most = [0] * ZONES
+        for section in pieces:
+            for k, s in enumerate(section):
+                if len(s) < 2:
+                    continue
+                step = spacing * (2.0 if k in (0, ZONES - 1) else 1.0)
+                most[k] = max(most[k], len(s) - 1, int(np.ceil((s[-1] - s[0]) / step)), 1)
+        return most
+
+    limit = max(MAX_COLUMNS, sum(counts(np.inf)) + MAX_COLUMNS // 4)
+    found = counts(dn)
+    while coarsen and sum(found) > limit:
+        dn *= 1.1
+        found = counts(dn)
+    if sum(found) > limit:
+        raise ValueError(f"{sum(found)} columns needed; raise --dn (now {dn:g} m).")
+    return found, dn
 
 
 def _resample(s: np.ndarray, z: np.ndarray, count: int) -> tuple[np.ndarray, np.ndarray]:
@@ -171,6 +186,25 @@ def columns(section: Section, placed: Placed, counts: list[int]) -> Columns:
     return Columns(station, z, xy, section.roughness(mid), station - placed.centre_station)
 
 
+def _rows(chainage: tuple[float, float], pair: tuple[Columns, Columns], ds: float) -> int:
+    """Rows from one section to the next so that they are at most ``ds`` apart [m]."""
+    a, b = pair
+    distance = max(chainage[1] - chainage[0], float(np.linalg.norm(b.xy.mean(0) - a.xy.mean(0))))
+    return max(1, int(np.ceil(distance / ds))) + 1
+
+
+def vertex_count(model: Model, placement: Layout, cols: list[Columns], ds: float) -> int:
+    """Vertices that ``loft_reaches`` would make from these columns, without making them."""
+    total = 0
+    for reach in model.reaches:
+        rows = 1
+        for i, j in zip(reach.sections[:-1], reach.sections[1:], strict=True):
+            chainage = (placement.placed[i].chainage, placement.placed[j].chainage)
+            rows += _rows(chainage, (cols[i], cols[j]), ds) - 1
+        total += rows * len(cols[reach.sections[0]].station)
+    return total
+
+
 def interval(
     path: Path2D,
     chainage: tuple[float, float],
@@ -201,8 +235,7 @@ def interval(
     """
     a, b = pair
     c0, c1 = chainage
-    distance = max(c1 - c0, float(np.linalg.norm(b.xy.mean(0) - a.xy.mean(0))))
-    rows = max(1, int(np.ceil(distance / ds))) + 1
+    rows = _rows(chainage, pair, ds)
     tau = np.linspace(0.0, 1.0, rows)[:, None]
     c = c0 + tau[:, 0] * (c1 - c0)
     tangent = path.tangent(c, window)

@@ -19,7 +19,7 @@ from . import apron, block, compare, flow, junction, photo, structures
 from . import areas as cell_meshes
 from .hecras import FOOT
 from .layout import Layout, layout
-from .loft import Columns, Strip, column_counts, columns, join, loft_reaches
+from .loft import Columns, Strip, column_counts, columns, join, loft_reaches, vertex_count
 from .mesh import Mesh, from_strip
 from .model import Area, Model, Structure
 from .terrain import Terrain
@@ -67,6 +67,39 @@ class Scene:
     photo: photo.Photo | None = None  # aerial photo, hidden where the lowest water stands
 
 
+def _resampled(
+    model: Model, placement: Layout, options: Options, ds: float, dn: float
+) -> tuple[float, float, list[int], list[Columns]]:
+    """Resample the sections, with spacings that keep the river within ``MAX_VERTICES``.
+
+    A spacing given in ``options`` is kept; one chosen from the channel width is widened as far as needed.
+
+    Args:
+        model: The model.
+        placement: Where the sections are.
+        options: Baking options.
+        ds: Row spacing to start from [m].
+        dn: Column spacing to start from [m].
+
+    Returns:
+        The row and column spacing used [m], the columns per zone and every section resampled to them.
+
+    Raises:
+        ValueError: If the river needs too many columns or vertices for the spacings that were given.
+    """
+    for _ in range(100):
+        counts, dn = column_counts(model.sections, dn, coarsen=options.dn is None)
+        cols = [columns(s, p, counts) for s, p in zip(model.sections, placement.placed, strict=True)]
+        vertices = vertex_count(model, placement, cols, ds)
+        if vertices <= MAX_VERTICES:
+            return ds, dn, counts, cols
+        if options.ds and options.dn:
+            break
+        ds = options.ds or 1.1 * ds
+        dn = options.dn or 1.1 * dn
+    raise ValueError(f"{vertices} vertices; use a larger --ds or --dn (now {ds:g} m, {dn:g} m).")
+
+
 def build_scene(model: Model, options: Options) -> Scene:
     """Run all geometry steps.
 
@@ -87,14 +120,12 @@ def build_scene(model: Model, options: Options) -> Scene:
     width = max(float(np.median(widths)), 1.0) if widths else 0.0
     ds = options.ds or float(np.clip(width / 4.0, 1.0, 20.0))
     dn = options.dn or float(np.clip(width / 24.0, 0.25, 5.0))
-    counts, cols, full = [], [], []
+    counts: list[int] = []
+    cols: list[Columns] = []
+    full: list[Strip] = []
     if model.sections:
-        counts = column_counts(model.sections, dn)
-        cols = [columns(s, p, counts) for s, p in zip(model.sections, placement.placed, strict=True)]
+        ds, dn, counts, cols = _resampled(model, placement, options, ds, dn)
         full = loft_reaches(model, placement, cols, ds, width, options.interp)
-    vertices = sum(s.z.size for s in full)
-    if vertices > MAX_VERTICES:
-        raise ValueError(f"{vertices} vertices; use a larger --ds or --dn (now {ds:g} m, {dn:g} m).")
 
     trimmed = list(full)
     links: dict[tuple[int, int], Strip] = {}
