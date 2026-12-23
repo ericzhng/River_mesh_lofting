@@ -148,8 +148,9 @@ before and after each step.
 - [x] 3. Ground textures, aerial photo (`--image`), no seam at the sections, the land as a block. A
   made-up 8,192 pixel photo takes about 15 s to bake.
 - [x] 4. Water: rippled texture, path-length colour, screen-space reflections, foam, streaks. Low
-  quality at 1080p takes at most 1.47 ms per frame on the fixed views (target 1.5 ms); High at
-  2560×1440 runs at 194 frames per second or more, the 100,000-cell model included.
+  quality at 1080p takes about 1.5 ms per frame at most on the fixed views (target 1.5 ms; the terrain
+  view reads 1.50 to 1.55 ms); High at 2560×1440 runs at 184 frames per second or more, the
+  100,000-cell model included.
 - [x] 5. Reading values: one colour table, maximum flood, long profile, arrows, date and time, toolbar.
 - [x] 6. Saved views, map view, pictures up to 8K with title and scale bar, videos.
 - [ ] 7. Ray tracing trial: ray-traced reflections, kept only if preferred and fast enough.
