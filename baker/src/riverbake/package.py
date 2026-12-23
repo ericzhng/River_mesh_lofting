@@ -30,6 +30,7 @@ MAX_VERTICES = 2_000_000
 CELL_WIDTH = 4096
 FILM = 0.001  # cells shallower than this are dry [m]
 TIME_BLOCK = 32  # output times of the cells packed at once, to spare memory
+GROUND_OFF = 0.5  # a terrain farther than this from the mesh's own ground is not the one it was made on [m]
 
 
 @dataclass
@@ -186,6 +187,16 @@ def _terrain(model: Model, placement: Layout, options: Options) -> Terrain | Non
     if x.max() < west or x.min() > east or y.max() < south or y.min() > north:
         model.notes.append("Terrain ignored: it does not overlap the model.")
         return None
+    for area in model.areas:
+        # HEC-RAS took the corner elevations from its terrain, so another ground shows the water in other places.
+        off = np.abs(terrain.sample(area.facepoints, terrain.resolution) - area.facepoint_z)
+        off = off[np.isfinite(off)]
+        share = float(np.mean(off > GROUND_OFF)) if len(off) else 0.0
+        if share > 0.01:
+            model.notes.append(
+                f"The terrain differs from the ground of 2D flow area {area.name} by more than {GROUND_OFF} m at "
+                f"{share:.0%} of its cell corners: water may not show where HEC-RAS has it."
+            )
     return terrain
 
 
