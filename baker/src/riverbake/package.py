@@ -1,0 +1,326 @@
+"""Bake a model into a ``.river`` package (a zip of one JSON manifest and raw float32 arrays).
+
+Viewer coordinates: X east, Y up, Z south, relative to ``manifest["origin"]``.
+"""
+
+from __future__ import annotations
+
+import json
+import zipfile
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+from . import apron, flow, junction
+from .geom import right_of
+from .layout import Layout, layout
+from .loft import Columns, Strip, column_counts, columns, join, loft_reaches
+from .mesh import Mesh, from_strip, merge
+from .model import Model
+
+FORMAT = 1
+MAX_TEXTURE = 16384
+MAX_VERTICES = 2_000_000
+
+
+@dataclass
+class Options:
+    """Baking options; ``None`` picks a value from the channel width."""
+
+    ds: float | None = None  # row spacing along the river [m]
+    dn: float | None = None  # column spacing across the channel [m]
+    interp: str = "linear"
+    apron: float | None = None  # apron width [m]; 0 switches it off
+
+
+@dataclass
+class Scene:
+    """Everything that goes into a package."""
+
+    placement: Layout
+    cols: list[Columns]
+    counts: list[int]
+    reaches: list[Strip]  # full reach strips
+    meshes: dict[str, Mesh]  # "reach:<k>" and "junction:<name>"
+    routes: list[Strip]  # continuous strips from each source to the outlet, for tracers
+    ground: apron.Ground | None
+    flows: list[flow.SectionFlow]
+    ds: float
+    dn: float
+
+
+def build_scene(model: Model, options: Options) -> Scene:
+    """Run all geometry steps.
+
+    Args:
+        model: The model; notes are appended to it.
+        options: Baking options.
+
+    Returns:
+        The scene in map coordinates.
+
+    Raises:
+        ValueError: If the options would produce an unreasonably large mesh.
+    """
+    if options.interp not in ("linear", "pchip"):
+        raise ValueError(f"Unknown interpolation: {options.interp}")
+    placement = layout(model)
+    widths = [s.right_bank - s.left_bank for s in model.sections]
+    width = max(float(np.median(widths)), 1.0)
+    ds = options.ds or float(np.clip(width / 4.0, 1.0, 20.0))
+    dn = options.dn or float(np.clip(width / 24.0, 0.25, 5.0))
+    counts = column_counts(model.sections, dn)
+    cols = [columns(s, p, counts) for s, p in zip(model.sections, placement.placed, strict=True)]
+    full = loft_reaches(model, placement, cols, ds, width, options.interp)
+    vertices = sum(s.z.size for s in full)
+    if vertices > MAX_VERTICES:
+        raise ValueError(f"{vertices} vertices; use a larger --ds or --dn (now {ds:g} m, {dn:g} m).")
+
+    trimmed = list(full)
+    links: dict[tuple[int, int], Strip] = {}
+    meshes: dict[str, Mesh] = {}
+    patched: list[Strip] = []
+    for node in model.junctions:
+        found = junction.connectors(model, placement, cols, node, ds, width)
+        links.update(found)
+        removed, shared = junction.split(model, placement, cols, node, trimmed)
+        pieces = removed + list(found.values())
+        meshes[f"junction:{node.name}"] = junction.patch(model, pieces, shared, 1.5 * dn)
+        patched += pieces
+    for k, strip in enumerate(trimmed):
+        meshes[f"reach:{k}"] = from_strip(strip)
+
+    ground = None
+    apron_width = options.apron if options.apron is not None else float(np.clip(3.0 * width, 30.0, 300.0))
+    if apron_width > 0:
+        channel = merge(list(meshes.values()))
+        ground = apron.build(junction.footprint(trimmed + patched), channel.points, apron_width)
+
+    return Scene(
+        placement, cols, counts, full, meshes, _routes(model, full, links), ground, flow.all_sections(model), ds, dn
+    )
+
+
+def _routes(model: Model, full: list[Strip], links: dict[tuple[int, int], Strip]) -> list[Strip]:
+    nodes = {j.name: j for j in model.junctions}
+
+    def follow(k: int, seen: tuple[int, ...]) -> list[list[Strip]]:
+        node = nodes.get(model.reaches[k].ds_junction)
+        if node is None:
+            return [[full[k]]]
+        found = []
+        for v in node.downstream:
+            if v in seen:
+                continue
+            link = [links[k, v]] if (k, v) in links else []
+            found += [[full[k], *link, *rest] for rest in follow(v, (*seen, k))]
+        return found or [[full[k]]]
+
+    sources = [k for k, r in enumerate(model.reaches) if not r.us_junction]
+    return [join(chain) for k in sources for chain in follow(k, ())]
+
+
+def lanes(scene: Scene) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Tracer paths resampled at equal distances.
+
+    Returns:
+        Position (lanes, samples, 4: east, north, bed, n), section data (lanes, samples, 4: i0, i1,
+        fraction, offset) and the length of every lane.
+    """
+    c = scene.counts
+    last = sum(c)
+    channel = np.linspace(c[0], c[0] + c[1] + c[2], 14)[1:-1]
+    banks = np.r_[np.linspace(0, c[0], 4)[1:-1], np.linspace(last - c[3], last, 4)[1:-1]]
+    chosen = np.unique(np.round(np.r_[channel, banks]).astype(int))
+    longest = max(float(np.linalg.norm(np.diff(r.xy.mean(axis=1), axis=0), axis=1).sum()) for r in scene.routes)
+    samples = int(np.clip(np.ceil(longest / scene.ds), 256, 4096))
+    position, data, lengths = [], [], []
+    for route in scene.routes:
+        for k in chosen:
+            xy = route.xy[:, k]
+            along = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(xy, axis=0), axis=1))]
+            s = np.linspace(0.0, along[-1], samples)
+            row = np.clip(np.searchsorted(along, s), 0, len(along) - 1)
+            position.append(
+                np.column_stack(
+                    [
+                        np.interp(s, along, xy[:, 0]),
+                        np.interp(s, along, xy[:, 1]),
+                        np.interp(s, along, route.z[:, k]),
+                        route.n[row, k],
+                    ]
+                )
+            )
+            data.append(
+                np.column_stack([route.sec[row, k, 0], route.sec[row, k, 1], route.weight[row, k, 1], route.d[row, k]])
+            )
+            lengths.append(along[-1])
+    return np.array(position), np.array(data), np.array(lengths)
+
+
+def results_arrays(model: Model, scene: Scene, z0: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The two result textures, shaped (times, sections, 4), and the times kept."""
+    res = model.results
+    stride = max(1, int(np.ceil(len(res.time_s) / MAX_TEXTURE)))
+    if stride > 1:
+        model.notes.append(f"Only every {stride}th output time is kept.")
+    centre = np.array([p.centre_station for p in scene.placement.placed])
+
+    def stack(name: str) -> np.ndarray:
+        return np.stack([getattr(f, name) for f in scene.flows], axis=1)
+
+    a = np.stack([res.stage - z0, res.flow, stack("velocity"), stack("phi")], axis=-1)
+    b = np.stack([stack("wet_left") - centre, stack("wet_right") - centre, stack("froude"), stack("width")], axis=-1)
+    return a[::stride], b[::stride], res.time_s[::stride]
+
+
+def write(model: Model, scene: Scene, path: str | Path) -> Path:
+    """Write the package.
+
+    Args:
+        model: The model.
+        scene: Its geometry.
+        path: Output file.
+
+    Returns:
+        The output path.
+
+    Raises:
+        ValueError: If there are more sections than a texture can hold.
+    """
+    if len(model.sections) > MAX_TEXTURE:
+        raise ValueError(f"{len(model.sections)} sections; the limit is {MAX_TEXTURE}.")
+    path = Path(path)
+    xy = np.concatenate([m.xy for m in scene.meshes.values()])
+    x0, y0 = np.round((xy.min(axis=0) + xy.max(axis=0)) / 2.0)
+    z0 = float(np.floor(min(s.elevation.min() for s in model.sections)))
+
+    def local(points: np.ndarray) -> np.ndarray:
+        return np.stack([points[..., 0] - x0, points[..., 2] - z0, y0 - points[..., 1]], axis=-1)
+
+    def turn(vectors: np.ndarray) -> np.ndarray:
+        return np.stack([vectors[..., 0], vectors[..., 2], -vectors[..., 1]], axis=-1)
+
+    arrays: dict[str, np.ndarray] = {}
+    mesh_names = []
+    for name, mesh in scene.meshes.items():
+        key = name.replace(":", "_")
+        mesh_names.append({"name": key, "kind": name.split(":")[0]})
+        arrays[f"{key}/position"] = local(mesh.points)
+        arrays[f"{key}/normal"] = turn(mesh.normals())
+        arrays[f"{key}/sections"] = mesh.sec
+        arrays[f"{key}/weights"] = mesh.weight
+        arrays[f"{key}/data"] = np.column_stack([mesh.d, mesh.n, mesh.flow[:, 0], -mesh.flow[:, 1]])
+        arrays[f"{key}/index"] = mesh.tri
+    if scene.ground is not None:
+        empty = np.zeros(0)
+        ground = Mesh(
+            scene.ground.points[:, :2], scene.ground.points[:, 2], empty, empty, empty, empty, empty, scene.ground.tri
+        )
+        arrays["ground/position"] = local(scene.ground.points)
+        arrays["ground/normal"] = turn(ground.normals())
+        arrays["ground/index"] = scene.ground.tri
+    a, b, times = results_arrays(model, scene, z0)
+    arrays["results_a"], arrays["results_b"] = a, b
+    position, lane_data, lengths = lanes(scene)
+    arrays["lanes_position"] = np.stack(
+        [position[..., 0] - x0, position[..., 2] - z0, y0 - position[..., 1], position[..., 3]], axis=-1
+    )
+    arrays["lanes_data"] = lane_data
+
+    sections = []
+    for i, (section, placed) in enumerate(zip(model.sections, scene.placement.placed, strict=True)):
+        reach_index = next(k for k, r in enumerate(model.reaches) if i in r.sections)
+        plan = placed.at_station(section.station)
+        surveyed = local(np.column_stack([plan, section.elevation]))
+        sections.append(
+            {
+                "river": section.river,
+                "reach": section.reach,
+                "reach_index": reach_index,
+                "rs": section.rs,
+                "interpolated": section.interpolated,
+                "chainage": placed.chainage,
+                "centre_station": placed.centre_station,
+                "station": section.station.tolist(),
+                "elevation": section.elevation.tolist(),
+                "left_bank": section.left_bank,
+                "right_bank": section.right_bank,
+                "n_station": section.manning_station.tolist(),
+                "n": section.manning_n.tolist(),
+                "points": np.round(surveyed, 3).tolist(),
+            }
+        )
+    reaches = []
+    for reach, line in zip(model.reaches, scene.placement.paths, strict=True):
+        chain = [scene.placement.placed[i].chainage for i in reach.sections]
+        s = np.linspace(min(chain), max(chain), 200)
+        points = line.at(s)
+        reaches.append(
+            {
+                "river": reach.river,
+                "name": reach.name,
+                "sections": reach.sections,
+                "centerline": np.round(np.column_stack([points[:, 0] - x0, y0 - points[:, 1]]), 3).tolist(),
+            }
+        )
+    structures = [_structure(model, scene, k, local) for k in range(len(model.structures))]
+
+    depth = max(float((model.results.stage[:, i] - s.elevation.min()).max()) for i, s in enumerate(model.sections))
+    everything = np.concatenate([local(m.points) for m in scene.meshes.values()])
+    manifest = {
+        "format": FORMAT,
+        "name": model.name,
+        "units": model.units,
+        "start": model.results.start,
+        "notes": model.notes,
+        "synthetic_layout": scene.placement.synthetic,
+        "origin": [float(x0), float(y0), z0],
+        "time_s": times.tolist(),
+        "n_sections": len(model.sections),
+        "meshes": mesh_names,
+        "has_ground": scene.ground is not None,
+        "lanes": {"count": len(lengths), "samples": position.shape[1], "lengths": lengths.tolist()},
+        "bounds": {"min": everything.min(axis=0).tolist(), "max": everything.max(axis=0).tolist()},
+        "max": {
+            "depth": max(depth, 0.1),
+            "velocity": max(float(np.abs(a[..., 2]).max()), 0.1),
+            "stage_low": float(a[..., 0].min()),
+            "stage_high": float(a[..., 0].max()),
+        },
+        "sections": sections,
+        "reaches": reaches,
+        "structures": structures,
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=3) as archive:
+        archive.writestr("manifest.json", json.dumps(manifest))
+        for name, array in arrays.items():
+            kind = "<i4" if name.endswith("index") else "<f4"
+            archive.writestr(f"{name}.bin", np.ascontiguousarray(array, dtype=kind).tobytes())
+    return path
+
+
+def _structure(model: Model, scene: Scene, k: int, local) -> dict:  # noqa: ANN001
+    structure = model.structures[k]
+    reach = model.reaches[structure.reach]
+    i = structure.after_section
+    j = reach.sections[min(reach.sections.index(i) + 1, len(reach.sections) - 1)]
+    a, b = scene.placement.placed[i], scene.placement.placed[j]
+    t = float(np.clip(structure.distance / max(b.chainage - a.chainage, 1e-9), 0, 1))
+    plan = (1 - t) * a.at_station(structure.station) + t * b.at_station(structure.station)
+    top = local(np.column_stack([plan, structure.elevation]))
+    bed = min(model.sections[i].elevation.min(), model.sections[j].elevation.min())
+    path = scene.placement.paths[structure.reach]
+    along = path.tangent(a.chainage + structure.distance)
+    across = right_of(along)
+    return {
+        "kind": structure.kind,
+        "rs": structure.rs,
+        "reach_index": structure.reach,
+        "top": np.round(top, 3).tolist(),
+        "bottom": float(local(np.array([0.0, 0.0, bed]))[1]),
+        "width": max(structure.width, 0.5),
+        "across": [float(across[0]), float(-across[1])],
+    }
