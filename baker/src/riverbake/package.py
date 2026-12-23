@@ -1,4 +1,4 @@
-"""Bake a model into a ``.river`` package (a zip of one JSON manifest and raw float32 arrays).
+"""Bake a model into a ``.river`` package (a zip of one JSON manifest and raw arrays).
 
 Viewer coordinates: X east, Y up, Z south, relative to ``manifest["origin"]``.
 """
@@ -21,10 +21,10 @@ from .hecras import FOOT
 from .layout import Layout, layout
 from .loft import Columns, Strip, column_counts, columns, join, loft_reaches
 from .mesh import Mesh, from_strip
-from .model import Model
+from .model import Area, Model
 from .terrain import Terrain
 
-FORMAT = 2
+FORMAT = 3
 MAX_TEXTURE = 16384
 MAX_VERTICES = 2_000_000
 CELL_WIDTH = 4096
@@ -58,6 +58,7 @@ class Scene:
     dn: float
     areas: list[cell_meshes.AreaMesh]
     lookup: cell_meshes.Lookup | None
+    heights: cell_meshes.Heights | None  # ground under the 2D areas that lie on the terrain
 
 
 def build_scene(model: Model, options: Options) -> Scene:
@@ -111,6 +112,7 @@ def build_scene(model: Model, options: Options) -> Scene:
         first += len(area.cells)
 
     ground = None
+    draped: list[Area] = []
     outlines = [shapely.make_valid(shapely.Polygon(a.perimeter)) for a in model.areas]
     reach_of_land = (3.0, 30.0, 300.0) if terrain is None else (15.0, 500.0, 2000.0)
     factor, least, most = reach_of_land
@@ -118,10 +120,22 @@ def build_scene(model: Model, options: Options) -> Scene:
         factor, width = 0.1, float(np.sqrt(sum(o.area for o in outlines)))
         least = min(least, 10.0) if terrain is None else least
     apron_width = options.apron if options.apron is not None else float(np.clip(factor * width, least, most))
-    if apron_width > 0:
-        rim = [m.points for m in meshes.values()] + [m.points for m in cells]
+    if apron_width <= 0:
+        for mesh in cells:
+            mesh.bed = True  # there is no ground to lie on
+    else:
+        rim = [m.points for m in meshes.values()] + [m.points for m in cells if m.bed]
         footprint = [junction.footprint(trimmed + patched)] if full else []
-        ground = apron.build(shapely.union_all(footprint + outlines), np.concatenate(rim), apron_width, terrain)
+        own = [o for o, m in zip(outlines, cells, strict=True) if m.bed]
+        under = [o for o, m in zip(outlines, cells, strict=True) if not m.bed]
+        draped = [a for a, m in zip(model.areas, cells, strict=True) if not m.bed]
+        ground = apron.build(
+            shapely.union_all(footprint + own),
+            np.concatenate(rim) if rim else np.zeros((0, 3)),
+            apron_width,
+            terrain,
+            shapely.union_all(under),
+        )
 
     return Scene(
         placement,
@@ -136,6 +150,7 @@ def build_scene(model: Model, options: Options) -> Scene:
         dn,
         cells,
         cell_meshes.lookup(model.areas) if model.areas else None,
+        cell_meshes.heights(draped, terrain) if draped and terrain is not None else None,
     )
 
 
@@ -360,6 +375,7 @@ def write(model: Model, scene: Scene, path: str | Path, other: Model | None = No
         )
     built = _structures(model, scene, len(times), local, arrays)
     flooded, cell_layout, lookup = _areas(model, scene, (x0, y0, z0), local, turn, arrays)
+    heights = _heights(scene.heights, (x0, y0, z0), arrays)
 
     depths = [float((model.results.stage[:, i] - s.elevation.min()).max()) for i, s in enumerate(model.sections)]
     speeds = [float(np.abs(a[..., 2]).max())] if model.sections else []
@@ -401,12 +417,13 @@ def write(model: Model, scene: Scene, path: str | Path, other: Model | None = No
         "areas": flooded,
         "cells": cell_layout,
         "lookup": lookup,
+        "heights": heights,
     }
     path.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=3) as archive:
         archive.writestr("manifest.json", json.dumps(manifest))
         for name, array in arrays.items():
-            kind = "<i4" if name.endswith("index") else "<f4"
+            kind = "<u2" if array.dtype == np.uint16 else "<i4" if name.endswith("index") else "<f4"
             archive.writestr(f"{name}.bin", np.ascontiguousarray(array, dtype=kind).tobytes())
     return path
 
@@ -440,6 +457,26 @@ def _structures(
             {"kind": structure.kind, "rs": structure.rs, "reach_index": structure.reach, "mesh": name, "gates": gates}
         )
     return described
+
+
+def _heights(
+    heights: cell_meshes.Heights | None, origin: tuple[float, float, float], arrays: dict[str, np.ndarray]
+) -> dict[str, Any] | None:
+    """Add the height texture to ``arrays``; returns its manifest entry."""
+    if heights is None:
+        return None
+    x0, y0, z0 = origin
+    low = float(heights.values.min())
+    span = max(float(heights.values.max()) - low, 1e-3)
+    arrays["heights"] = np.round((heights.values - low) / span * 65535.0).astype(np.uint16)
+    return {
+        "origin": [float(heights.west - x0), float(y0 - heights.north)],
+        "step": heights.step,
+        "columns": heights.values.shape[1],
+        "rows": heights.values.shape[0],
+        "low": low - z0,
+        "span": span,
+    }
 
 
 def _changes(theirs: np.ndarray, ours: np.ndarray) -> tuple[np.ndarray, float]:
@@ -478,7 +515,7 @@ def _areas(
         arrays[f"{name}/sections"] = mesh.cell
         arrays[f"{name}/weights"] = mesh.weight
         unused = np.zeros_like(mesh.n)
-        arrays[f"{name}/data"] = np.column_stack([mesh.own, mesh.n, unused, unused])
+        arrays[f"{name}/data"] = np.column_stack([mesh.own, mesh.n, unused + (not mesh.bed), unused])
         arrays[f"{name}/index"] = mesh.tri
         arrays[f"{name}/edges"] = local(mesh.edges.reshape(-1, 3))
         perimeter = np.column_stack([area.perimeter[:, 0] - x0, y0 - area.perimeter[:, 1]])
@@ -488,6 +525,7 @@ def _areas(
                 "mesh": name,
                 "first": first,
                 "count": len(area.cells),
+                "draped": not mesh.bed,
                 "perimeter": np.round(perimeter, 3).tolist(),
             }
         )

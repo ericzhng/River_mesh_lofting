@@ -38,22 +38,29 @@ func build(river: RiverPackage) -> void:
 	if not river.areas.is_empty():
 		area_material.set_shader_parameter("cells", true)
 		_set_cells(area_material)
+		if river.heights_texture != null:
+			_set_heights(area_material)
 		if not river.comparison.is_empty():
 			area_material.set_shader_parameter("cells_c", river.cells_texture_c)
 
 	var bed_shader: Shader = preload("res://shaders/bed.gdshader")
+	var draped := {}  # areas that lie on the terrain, which is their bed
+	for area: Dictionary in river.areas:
+		if area["draped"]:
+			draped[area["mesh"]] = true
 	for mesh_name: String in river.meshes:
 		var mesh: ArrayMesh = river.meshes[mesh_name]
-		var material := ShaderMaterial.new()
-		material.shader = bed_shader
-		if river.mesh_kinds[mesh_name] == "junction":
-			_patch_materials.append(material)
-		_land_materials.append(material)
-		_instance(mesh, material)
+		if not draped.has(mesh_name):
+			var material := ShaderMaterial.new()
+			material.shader = bed_shader
+			if river.mesh_kinds[mesh_name] == "junction":
+				_patch_materials.append(material)
+			_land_materials.append(material)
+			_instance(mesh, material)
+			_add_body(mesh)
 		var water := _instance(mesh, area_material if river.mesh_kinds[mesh_name] == "area" else water_material)
 		water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		water.custom_aabb = bounds
-		_add_body(mesh)
 	if river.ground != null:
 		var material := ShaderMaterial.new()
 		material.shader = preload("res://shaders/ground.gdshader")
@@ -104,6 +111,16 @@ func _set_results(material: ShaderMaterial) -> void:
 func _set_cells(material: ShaderMaterial) -> void:
 	material.set_shader_parameter("cells_a", package.cells_texture_a)
 	material.set_shader_parameter("cell_rows", package.cell_rows)
+
+
+func _set_heights(material: ShaderMaterial) -> void:
+	var found: Dictionary = package.manifest["heights"]
+	var size := Vector2(found["columns"], found["rows"]) * float(found["step"])
+	material.set_shader_parameter("heights", package.heights_texture)
+	material.set_shader_parameter("heights_map",
+			Vector4(found["origin"][0], found["origin"][1], size.x, size.y))
+	material.set_shader_parameter("heights_low", float(found["low"]))
+	material.set_shader_parameter("heights_span", float(found["span"]))
 
 
 func _bounds() -> AABB:

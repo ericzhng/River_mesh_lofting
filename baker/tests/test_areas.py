@@ -15,8 +15,8 @@ from conftest import DATA, load
 from test_package import GODOT, VIEWER
 
 from riverbake import areas, package
-from riverbake.hecras import _cell_velocity
-from riverbake.terrain import Terrain
+from riverbake.hecras import _cell_velocity, read_plan
+from riverbake.model import Area
 
 
 def _plan_areas(mesh: areas.AreaMesh, count: int, first: int = 0) -> np.ndarray:
@@ -69,27 +69,69 @@ def test_lookup_finds_the_cell_at_its_centre() -> None:
     assert (found.cell[row, column] == np.arange(len(centres))).mean() > 0.99
 
 
-def test_terrain_refines_the_ground_within_the_budget(tmp_path: Path) -> None:
+def _write_plane(path: Path, area: Area, covered: float = 1.0) -> Path:
+    """A 1 m raster of z = 0.01 x over an area, or over its western part only."""
     rasterio = pytest.importorskip("rasterio")
-    model, scene = load("r11_island")
-    area = model.areas[0]
     low = area.facepoints.min(axis=0) - 10.0
-    high = area.facepoints.max(axis=0) + 10.0
-    width, height = np.ceil(high - low).astype(int)
+    width, height = np.ceil(area.facepoints.max(axis=0) + 10.0 - low).astype(int)
+    width = int(width * covered)
     x = low[0] + np.arange(width) + 0.5
-    path = tmp_path / "plane.tif"
     transform = rasterio.transform.from_origin(low[0], low[1] + height, 1.0, 1.0)
     with rasterio.open(path, "w", driver="GTiff", width=width, height=height, count=1, dtype="float64",
                        transform=transform) as data:  # fmt: skip
         data.write(np.tile(0.01 * x, (height, 1)), 1)
-    fine = areas.build(area, 0, Terrain(path))
-    assert len(fine.points) > 2 * len(scene.areas[0].points)
-    np.testing.assert_allclose(fine.points[:, 2], 0.01 * fine.points[:, 0], atol=1e-6)
-    np.testing.assert_allclose(_plan_areas(fine, len(area.cells)), _plan_areas(scene.areas[0], len(area.cells)))
-    budget = 3 * len(scene.areas[0].points)
-    assert len(areas.build(area, 0, Terrain(path), budget).points) <= budget
+    return path
+
+
+def test_vertices_are_shared_and_each_triangle_starts_at_its_centre() -> None:
+    model, scene = load("r11_island")
+    (area,), (mesh,) = model.areas, scene.areas
+    count, used = len(area.cells), len(area.facepoints)
+    assert len(mesh.points) == count + used and mesh.bed and scene.heights is None
+    np.testing.assert_array_equal(mesh.points[:count, :2], area.centres)
+    assert (mesh.tri[:, 0] < count).all() and (mesh.tri[:, 1:] >= count).all()
+    np.testing.assert_array_equal(mesh.own[:count], np.arange(count))
     with pytest.raises(ValueError, match="limit"):
         areas.build(area, 0, None, 100)
+
+
+def test_terrain_under_an_area_becomes_its_ground(tmp_path: Path) -> None:
+    model = read_plan(DATA / "r11_island.p01.hdf")
+    (area,) = model.areas
+    terrain = _write_plane(tmp_path / "plane.tif", area)
+    scene = package.build_scene(model, package.Options(terrain=terrain))
+    (mesh,), found, ground = scene.areas, scene.heights, scene.ground
+    assert not mesh.bed and found is not None and ground is not None
+    np.testing.assert_allclose(mesh.points[:, 2], 0.01 * mesh.points[:, 0], atol=1e-6)
+    np.testing.assert_allclose(mesh.edges[..., 2], 0.01 * mesh.edges[..., 0], atol=1e-6)
+    assert found.step == 1.0 and found.values.shape[0] >= 100 and found.values.shape[1] >= 1000
+    x = found.west + found.step * (np.arange(found.values.shape[1]) + 0.5)
+    inside = (x > area.facepoints[:, 0].min()) & (x < area.facepoints[:, 0].max())
+    np.testing.assert_allclose(found.values[:, inside], np.tile(0.01 * x[inside], (len(found.values), 1)), atol=1e-6)
+    # The ground runs under the area, a little lower, so that it stays below the water.
+    low, high = area.facepoints.min(axis=0) + 1.0, area.facepoints.max(axis=0) - 1.0
+    under = np.all((ground.points[:, :2] > low) & (ground.points[:, :2] < high), axis=1)
+    assert under.sum() > 10
+    np.testing.assert_allclose(ground.points[under, 2], 0.01 * ground.points[under, 0] - 0.02, atol=1e-6)
+
+    manifest, files = _read(package.write(model, scene, tmp_path / "r11.river"))
+    described, table = manifest["areas"][0], manifest["heights"]
+    assert described["draped"] is True
+    stored = np.frombuffer(files["heights.bin"], "<u2").reshape(table["rows"], table["columns"])
+    values = table["low"] + table["span"] * stored / 65535.0 + manifest["origin"][2]
+    np.testing.assert_allclose(values, found.values, atol=table["span"] / 65535.0)
+
+
+def test_area_keeps_its_own_bed_where_the_terrain_ends(tmp_path: Path) -> None:
+    model = read_plan(DATA / "r11_island.p01.hdf")
+    (area,) = model.areas
+    partial = _write_plane(tmp_path / "half.tif", area, covered=0.5)
+    scene = package.build_scene(model, package.Options(terrain=partial))
+    assert scene.areas[0].bed and scene.heights is None and scene.ground is not None
+    assert np.isfinite(scene.areas[0].points).all()
+    whole = _write_plane(tmp_path / "all.tif", area)
+    bare = package.build_scene(model, package.Options(terrain=whole, apron=0.0))
+    assert bare.areas[0].bed and bare.heights is None and bare.ground is None
 
 
 def test_lookup_of_cells_with_different_numbers_of_corners() -> None:

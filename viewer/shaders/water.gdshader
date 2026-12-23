@@ -10,6 +10,10 @@ uniform int color_mode = 0; // 0 realistic, 1 depth, 2 velocity, 3 water surface
 uniform sampler2D results_c : filter_nearest, repeat_disable; // change, valid, other stage
 uniform float max_change = 1.0;
 uniform bool cells = false; // a 2D flow area: values come from cells, not cross-sections
+uniform sampler2D heights : filter_linear, repeat_disable; // ground under areas that lie on a terrain
+uniform vec4 heights_map; // its north-west corner x, z and its size in x, z
+uniform float heights_low;
+uniform float heights_span;
 uniform float flow_time;
 uniform float max_depth = 3.0;
 uniform float max_velocity = 2.0;
@@ -24,11 +28,14 @@ varying float v_n;
 varying float v_froude;
 varying vec2 v_change; // change in water level, and the share of it that has data
 varying float v_outside; // > 0 outside the extent HEC-RAS allows to be wet
+varying flat float v_dry; // 1 on the triangles of a dry 2D cell
+varying flat float v_draped; // 1 where the depth comes from the height texture
 varying vec2 v_flow;
 varying vec3 v_world;
 
-// For a 2D cell mesh CUSTOM0 and CUSTOM1 name four cells and their weights, CUSTOM2.x the cell the
-// triangle belongs to.
+// For a 2D cell mesh CUSTOM0 and CUSTOM1 name four cells and their weights, CUSTOM2.x a cell of the
+// vertex and CUSTOM2.z says whether the ground is the terrain. Every triangle starts at its cell's centre,
+// whose flat values the whole triangle takes.
 void vertex() {
 	if (cells) {
 		vec4 total = vec4(0.0);
@@ -55,9 +62,11 @@ void vertex() {
 		v_change = share > 0.0 ? change.xy / share : vec2(0.0);
 		v_phi = 0.0;
 		v_n = CUSTOM2.y;
-		v_froude = length(v_flow) / sqrt(9.81 * max(v_depth, 0.05));
+		v_froude = 0.0;
 		// HEC-RAS decides cell by cell what is wet, so water cannot show behind a bank.
-		v_outside = fetch_cell(cells_a, int(CUSTOM2.x + 0.5)).w > FILM ? -1.0 : 1.0;
+		v_dry = fetch_cell(cells_a, int(CUSTOM2.x + 0.5)).w > FILM ? 0.0 : 1.0;
+		v_draped = CUSTOM2.z;
+		v_outside = -1.0;
 		VERTEX.y = stage;
 	} else {
 		vec4 a = blend_sections(results_a, CUSTOM0, CUSTOM1);
@@ -69,6 +78,8 @@ void vertex() {
 		v_froude = b.z;
 		v_change = color_mode == 4 ? blend_sections(results_c, CUSTOM0, CUSTOM1).xy : vec2(0.0);
 		v_outside = max(b.x - CUSTOM2.x, CUSTOM2.x - b.y);
+		v_dry = 0.0;
+		v_draped = 0.0;
 		v_flow = CUSTOM2.zw * sign(a.y);
 		VERTEX.y = a.x;
 	}
@@ -107,10 +118,16 @@ float foam_pattern(vec2 p, vec2 velocity) {
 }
 
 void fragment() {
-	if (v_depth <= 0.001 || v_outside > 0.02) {
+	float depth = v_depth;
+	if (v_draped > 0.5) {
+		vec2 at = (v_world.xz - heights_map.xy) / heights_map.zw;
+		depth = v_stage - (heights_low + heights_span * textureLod(heights, at, 0.0).r);
+	}
+	if (depth <= 0.001 || v_outside > 0.02 || v_dry > 0.5) {
 		discard;
 	}
-	float speed = cells ? length(v_flow) : abs(v_phi) * pow(v_depth, 2.0 / 3.0) / max(v_n, 0.005);
+	float speed = cells ? length(v_flow) : abs(v_phi) * pow(depth, 2.0 / 3.0) / max(v_n, 0.005);
+	float froude = cells ? speed / sqrt(9.81 * max(depth, 0.05)) : v_froude;
 	vec2 velocity = cells ? v_flow : normalize(v_flow + vec2(1e-6)) * speed;
 
 	float e = 0.15;
@@ -118,24 +135,24 @@ void fragment() {
 	vec2 slope = vec2(ripples(v_world.xz + vec2(e, 0.0), velocity) - h,
 			ripples(v_world.xz + vec2(0.0, e), velocity) - h) / e;
 	float fade = 1.0 / (1.0 + length(VERTEX) / 250.0); // no aliasing far away
-	float strength = (0.015 + 0.04 * clamp(speed, 0.0, 2.0)) * fade * smoothstep(0.0, 0.2, v_depth);
+	float strength = (0.015 + 0.04 * clamp(speed, 0.0, 2.0)) * fade * smoothstep(0.0, 0.2, depth);
 	vec3 normal = normalize(vec3(-slope.x * strength, 1.0, -slope.y * strength));
 	NORMAL = normalize((VIEW_MATRIX * vec4(normal, 0.0)).xyz);
 
 	if (color_mode == 0) {
-		vec3 transmit = exp(-v_depth * vec3(0.85, 0.42, 0.34));
-		vec2 offset = slope * strength * 0.25 * clamp(v_depth, 0.0, 1.0);
+		vec3 transmit = exp(-depth * vec3(0.85, 0.42, 0.34));
+		vec2 offset = slope * strength * 0.25 * clamp(depth, 0.0, 1.0);
 		vec3 behind = textureLod(screen, SCREEN_UV + offset, 0.0).rgb;
 		vec3 deep = vec3(0.008, 0.055, 0.065);
-		float foam = smoothstep(0.75, 1.3, v_froude) * smoothstep(0.55, 0.8, foam_pattern(v_world.xz, velocity));
+		float foam = smoothstep(0.75, 1.3, froude) * smoothstep(0.55, 0.8, foam_pattern(v_world.xz, velocity));
 		ALBEDO = mix(deep * (1.0 - transmit), vec3(0.8), foam);
 		EMISSION = behind * transmit * (1.0 - foam);
 		ROUGHNESS = mix(0.06, 0.5, foam);
 		SPECULAR = 0.5;
 		METALLIC = 0.0;
-		ALPHA = smoothstep(0.0, 0.06, v_depth);
+		ALPHA = smoothstep(0.0, 0.06, depth);
 	} else {
-		float value = v_depth / max_depth;
+		float value = depth / max_depth;
 		if (color_mode == 2) {
 			value = speed / max_velocity;
 		} else if (color_mode == 3) {
@@ -150,6 +167,6 @@ void fragment() {
 		EMISSION = color;
 		ROUGHNESS = 1.0;
 		SPECULAR = 0.0;
-		ALPHA = smoothstep(0.0, 0.03, v_depth);
+		ALPHA = smoothstep(0.0, 0.03, depth);
 	}
 }

@@ -10,6 +10,7 @@ from dataclasses import dataclass
 
 import numpy as np
 import shapely
+from scipy.ndimage import distance_transform_edt
 from scipy.spatial import Delaunay, cKDTree
 
 from .mesh import drop_upright
@@ -20,6 +21,7 @@ ON_RIM = 1.0e-3  # a vertex this close to the outline lies on it; wall tops and 
 MAX_TERRAIN_POINTS = 300_000
 TERRAIN_SAMPLES = 4_000_000  # most places the terrain is read at
 TOLERANCE = 0.02  # height a terrain point must add to be kept [m]
+MAX_SINK = 0.08  # most the ground is lowered under 2D areas [m]
 
 
 @dataclass
@@ -30,14 +32,22 @@ class Ground:
     tri: np.ndarray  # (M, 3)
 
 
-def build(area: shapely.Geometry, vertices: np.ndarray, width: float, terrain: Terrain | None = None) -> Ground:
+def build(
+    area: shapely.Geometry,
+    vertices: np.ndarray,
+    width: float,
+    terrain: Terrain | None = None,
+    covered: shapely.Geometry | None = None,
+) -> Ground:
     """Blend outward from the channel edge.
 
     Args:
-        area: Plan area of all channel meshes.
-        vertices: (N, 3) channel mesh vertices, which give the elevation along the edge.
+        area: Plan area of the meshes that draw their own bed, which the ground leaves out.
+        vertices: (N, 3) their vertices, which give the elevation along the edge.
         width: How far the apron extends [m].
         terrain: Elevations for the ground; eased into the bank heights next to the channel.
+        covered: Plan area of the 2D areas that lie on the terrain. The ground runs under them as the
+            terrain has it, sunk by as much as it may be off, so that it does not show through the water.
 
     Returns:
         The apron mesh, which does not overlap ``area``.
@@ -45,11 +55,12 @@ def build(area: shapely.Geometry, vertices: np.ndarray, width: float, terrain: T
     # Where two meshes meet, their outlines can differ by rounding and leave a hairline slit into the
     # channel; the apron would follow it down to the bed. Close such slits first.
     area = shapely.buffer(shapely.buffer(area, SLIT, join_style="mitre"), -SLIT, join_style="mitre")
-    domain = shapely.buffer(area, width)
+    covered = shapely.Polygon() if covered is None else covered
+    domain = shapely.buffer(shapely.union(area, covered), width)
     if terrain is None:
         xy, z = _plain(area, domain, vertices, width / 10.0)
     else:
-        xy, z = _draped(area, domain, vertices, width, terrain)
+        xy, z = _draped(area, domain, covered, vertices, width, terrain)
     tri = Delaunay(xy - xy.mean(axis=0)).simplices
     centres = xy[tri].mean(axis=1)
     free = shapely.difference(shapely.buffer(domain, 1e-3), area)
@@ -60,6 +71,8 @@ def build(area: shapely.Geometry, vertices: np.ndarray, width: float, terrain: T
 
 def _rim(area: shapely.Geometry, vertices: np.ndarray, spacing: float) -> tuple[np.ndarray, np.ndarray]:
     """Points along the outline at most ``spacing`` apart, with the elevation of the channel rim there."""
+    if area.is_empty:
+        return np.zeros((0, 2)), np.zeros(0)
     # The union drops collinear vertices, so straight banks need points put back along them.
     edge = shapely.get_coordinates(shapely.segmentize(shapely.boundary(area), spacing))
     edge = np.unique(np.round(edge, 4), axis=0)
@@ -90,7 +103,12 @@ def _plain(
 
 
 def _draped(
-    area: shapely.Geometry, domain: shapely.Geometry, vertices: np.ndarray, width: float, terrain: Terrain
+    area: shapely.Geometry,
+    domain: shapely.Geometry,
+    covered: shapely.Geometry,
+    vertices: np.ndarray,
+    width: float,
+    terrain: Terrain,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Plan positions and elevations of ground that follows the terrain, with points where it bends."""
     x0, y0, x1, y1 = domain.bounds
@@ -101,21 +119,36 @@ def _draped(
     gx, gy = np.meshgrid(x0 + spacing * np.arange(columns), y0 + spacing * np.arange(rows))
     grid = np.column_stack([gx.ravel(), gy.ravel()])
     edge, edge_z = _rim(area, vertices, spacing)
-    blend = min(width / 4.0, 25.0)
-    height = _follow(terrain, spacing, grid, edge, edge_z, blend)
-    ring = shapely.get_coordinates(shapely.segmentize(shapely.boundary(domain), coarse))
-    ring_z = _follow(terrain, spacing, ring, edge, edge_z, blend)
+    shapely.prepare(covered)
 
-    surplus = _surplus(height.reshape(rows, columns), stride).ravel()
+    def heights(points: np.ndarray) -> np.ndarray:
+        return _follow(terrain, spacing, points, edge, edge_z, min(width / 4.0, 25.0), covered)
+
+    height = heights(grid).reshape(rows, columns)
+    missing = ~np.isfinite(height)
+    if missing.any():  # no bank to continue: the nearest known ground
+        nearest = distance_transform_edt(missing, return_distances=False, return_indices=True)
+        height = height[tuple(nearest)]
+    ring = shapely.get_coordinates(shapely.segmentize(shapely.boundary(domain), coarse))
+    ring_z = heights(ring)
+    column, row = np.rint((ring - [x0, y0]) / spacing).astype(int).T
+    ring_z = np.where(np.isfinite(ring_z), ring_z, height[row.clip(0, rows - 1), column.clip(0, columns - 1)])
+
+    surplus = _surplus(height, stride).ravel()
     free = shapely.difference(domain, shapely.buffer(area, 0.6 * spacing))
     shapely.prepare(free)
     keep = np.flatnonzero(surplus > TOLERANCE)
     keep = keep[shapely.contains_xy(free, grid[keep, 0], grid[keep, 1])]
     budget = max(MAX_TERRAIN_POINTS - len(edge) - len(ring), 0)
+    tolerance = TOLERANCE
     if len(keep) > budget:  # rough ground: the points that matter most
-        keep = np.sort(keep[np.argsort(surplus[keep])[::-1][:budget]])
-    xy = np.concatenate([edge, ring, grid[keep]])
-    return xy, np.concatenate([edge_z, ring_z, height[keep]])
+        order = np.argsort(surplus[keep])[::-1]
+        tolerance = float(surplus[keep][order[budget]])
+        keep = np.sort(keep[order[:budget]])
+    xy = np.concatenate([ring, grid[keep]])
+    z = np.concatenate([ring_z, height.ravel()[keep]])
+    z[shapely.contains_xy(covered, xy[:, 0], xy[:, 1])] -= min(tolerance, MAX_SINK)
+    return np.concatenate([edge, xy]), np.concatenate([edge_z, z])
 
 
 def _surplus(z: np.ndarray, stride: int) -> np.ndarray:
@@ -170,17 +203,21 @@ def _follow(
     edge: np.ndarray,
     edge_z: np.ndarray,
     blend: float,
+    covered: shapely.Geometry,
 ) -> np.ndarray:
-    """Terrain elevations, eased into the surveyed bank within ``blend`` of it.
+    """Terrain elevations, eased into the surveyed bank within ``blend`` of it, but not in ``covered``.
 
-    Places the terrain has no value for continue the bank heights instead.
+    Places the terrain has no value for continue the bank heights instead; without a bank they stay NaN.
     """
     z = terrain.sample(points, spacing)
+    if not len(edge):
+        return z
     tree = cKDTree(edge)
     at_edge = terrain.sample(edge, spacing)
     offset = np.where(np.isfinite(at_edge), edge_z - at_edge, 0.0)
     distance, nearest = tree.query(points, distance_upper_bound=blend)
-    near = np.isfinite(distance)
+    near = np.flatnonzero(np.isfinite(distance))
+    near = near[~shapely.contains_xy(covered, points[near, 0], points[near, 1])]
     t = distance[near] / blend
     z[near] += offset[nearest[near]] * (1.0 - t * t * (3.0 - 2.0 * t))
     missing = ~np.isfinite(z)

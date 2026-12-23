@@ -2,10 +2,11 @@ r"""Module: riverbake.areas
 
 Description: Triangle meshes of 2D flow areas.
 
-Every HEC-RAS cell is drawn as a fan of triangles around its centre. A vertex stores up to four cells and
-their weights, from which the shader takes the water level and velocity, and the cell it belongs to, which
-decides whether it may be wet. With a terrain raster the triangles are subdivided, so that the ground
-inside a cell (and with it the shoreline) is as detailed as the raster.
+Every HEC-RAS cell is drawn as a fan of triangles around its centre, sharing the corner points with its
+neighbours. A vertex stores up to four cells and their weights, from which the shader takes the water level
+and velocity. The first corner of every triangle is its cell centre, which decides whether it may be wet.
+With a terrain raster the water depth is taken per pixel from a height texture, so that the shoreline is as
+detailed as the raster; the ground itself is then drawn by :mod:`riverbake.apron`.
 
 Author: Hui Zhang
 Contact: buaa.zhanghui@gmail.com
@@ -18,14 +19,18 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
+from scipy.ndimage import distance_transform_edt
 from scipy.spatial import cKDTree
 
 from .model import Area
 from .terrain import Terrain
 
 STENCIL = 4  # cells a vertex can take values from
-MAX_AREA_VERTICES = 1_500_000
+MAX_AREA_VERTICES = 2_000_000
 LOOKUP_SIZE = 2048  # largest side of the raster that finds the cell at a point
+HEIGHT_SIZE = 4096  # largest side of the height texture
+EDGE_PIECES = 4  # parts a cell side is cut into to follow a terrain
+DRAPED_SIDES = 50_000  # beyond this many sides they stay straight
 
 
 @dataclass
@@ -35,10 +40,11 @@ class AreaMesh:
     points: np.ndarray  # (N, 3) east, north, elevation
     cell: np.ndarray  # (N, 4) cell indices, counted over all areas
     weight: np.ndarray  # (N, 4)
-    own: np.ndarray  # (N,) cell the vertex belongs to
+    own: np.ndarray  # (N,) cell of a centre vertex, or one of the cells around a corner
     n: np.ndarray  # (N,) Manning's n
-    tri: np.ndarray  # (M, 3)
+    tri: np.ndarray  # (M, 3), each starting at its cell's centre
     edges: np.ndarray  # (E, 2, 3) cell sides, for the overlay
+    bed: bool = True  # whether this mesh is also the ground; otherwise a terrain lies under it
 
     def normals(self) -> np.ndarray:
         """Vertex normals in (east, north, up), smooth across the cells that meet at a point."""
@@ -69,61 +75,82 @@ def build(area: Area, first: int, terrain: Terrain | None = None, budget: int = 
     Args:
         area: The area.
         first: Index of its first cell among the cells of all areas.
-        terrain: Ground elevations; without it the ground is linear between cell corners and centres.
-        budget: Most vertices wanted; a terrain is sampled coarser to stay within it.
+        terrain: Ground elevations; where it covers the whole area, this mesh is not the ground.
+        budget: Most vertices allowed.
 
     Returns:
-        The mesh.
+        The mesh: one vertex per cell centre, then one per corner point.
 
     Raises:
-        ValueError: If even the plain cells exceed the budget.
+        ValueError: If the area needs more vertices than the budget.
     """
     count = len(area.cells)
+    used = len(area.facepoints)
+    if count + used > budget:
+        raise ValueError(f"2D flow area {area.name}: {count + used} vertices; the limit is {budget}.")
     sides = (area.cells >= 0).sum(axis=1)
     cell = np.repeat(np.arange(count), sides)
     column = np.arange(sides.sum()) - np.repeat(np.cumsum(sides) - sides, sides)
     a = area.cells[cell, column]
     b = area.cells[cell, (column + 1) % sides[cell]]
-    used = len(area.facepoints)
-    corners = np.column_stack([cell, count + a, count + b])  # centres come first, then face points
 
     xy = np.concatenate([area.centres, area.facepoints])
     z = np.concatenate([_centre_height(area, sides), area.facepoint_z])
+    bed = True
+    if terrain is not None:
+        ground = terrain.sample(xy, float(np.sqrt(np.median(sides))))
+        bed = not np.isfinite(ground).all()
+        z = np.where(np.isfinite(ground), ground, z)
+
     ids, weights = _stencils(area, cell, a, count, used)
-
-    step = 1
-    if terrain is not None:
-        side = float(np.median(np.linalg.norm(area.facepoints[a] - area.facepoints[b], axis=1)))
-        wanted = max(1, int(round(side / max(terrain.resolution, 0.5))))
-        step = max(1, min(wanted, int((np.sqrt(8.0 * budget / len(cell) + 1.0) - 3.0) / 2.0)))
-    bary, local = _lattice(step)
-    if len(cell) * len(bary) > budget:
-        raise ValueError(f"2D flow area {area.name}: {len(cell) * len(bary)} vertices; the limit is {budget}.")
-
-    plan = np.einsum("mk,tkj->tmj", bary, xy[corners]).reshape(-1, 2)
-    height = np.einsum("mk,tk->tm", bary, z[corners]).ravel()
-    if terrain is not None:
-        ground = terrain.sample(plan, float(np.sqrt(np.median(sides))))
-        height = np.where(np.isfinite(ground), ground, height)
-
-    # Each vertex blends the stencils of its triangle's corners and keeps the four strongest cells.
-    pair_ids = np.repeat(ids[corners][:, None], len(bary), axis=1).reshape(len(plan), -1)
-    pair_weights = (weights[corners][:, None] * bary[None, :, :, None]).reshape(len(plan), -1)
-    cells, share = _strongest(pair_ids, pair_weights)
-
-    own = np.repeat(cell, len(bary))
-    offsets = np.arange(len(cell))[:, None, None] * len(bary)
-    points = np.column_stack([plan, height])
-    outline = np.stack([np.column_stack([area.facepoints[i], area.facepoint_z[i]]) for i in (a, b)], axis=1)
     return AreaMesh(
-        points=points,
-        cell=cells + first,
-        weight=share,
-        own=own + first,
-        n=area.manning_n[own],
-        tri=(local[None] + offsets).reshape(-1, 3),
-        edges=outline,
+        points=np.column_stack([xy, z]),
+        cell=ids + first,
+        weight=weights,
+        own=ids[:, 0] + first,
+        n=(area.manning_n[ids] * weights).sum(axis=1),
+        tri=np.column_stack([cell, count + a, count + b]),
+        edges=_edges(area, a, b, terrain),
+        bed=bed,
     )
+
+
+@dataclass
+class Heights:
+    """Ground elevations under the draped areas, on a regular raster whose first row is the northern one."""
+
+    west: float
+    north: float
+    step: float
+    values: np.ndarray  # (rows, columns) elevations [m]
+
+
+def heights(areas: list[Area], terrain: Terrain, size: int = HEIGHT_SIZE) -> Heights:
+    """Sample the terrain over the areas, as fine as the raster within ``size`` points a side.
+
+    Args:
+        areas: Areas the raster covers completely.
+        terrain: Ground elevations.
+        size: Largest number of rows and of columns.
+
+    Returns:
+        The raster; places the terrain has no value for take the nearest one.
+    """
+    corners = np.concatenate([a.facepoints for a in areas])
+    low, high = corners.min(axis=0), corners.max(axis=0)
+    step = max(terrain.resolution, float((high - low).max()) / (size - 3))
+    low = low - step
+    columns, rows = np.ceil((high + step - low) / step).astype(int)
+    north = float(low[1] + step * rows)
+    x = low[0] + step * (np.arange(columns) + 0.5)
+    y = north - step * (np.arange(rows) + 0.5)
+    gx, gy = np.meshgrid(x, y)
+    values = terrain.sample(np.column_stack([gx.ravel(), gy.ravel()]), step).reshape(rows, columns)
+    missing = ~np.isfinite(values)
+    if missing.any():
+        nearest = distance_transform_edt(missing, return_distances=False, return_indices=True)
+        values = values[tuple(nearest)]
+    return Heights(float(low[0]), north, step, values)
 
 
 def radius(area: Area) -> np.ndarray:
@@ -171,37 +198,14 @@ def _stencils(area: Area, cell: np.ndarray, point: np.ndarray, count: int, used:
     return ids, weights
 
 
-def _strongest(ids: np.ndarray, weights: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Add the weights of repeated ids in each row and keep the ``STENCIL`` largest, summing to one."""
-    order = np.argsort(ids, axis=1, kind="stable")
-    ids = np.take_along_axis(ids, order, axis=1)
-    weights = np.take_along_axis(weights, order, axis=1)
-    fresh = np.ones_like(ids, dtype=bool)
-    fresh[:, 1:] = ids[:, 1:] != ids[:, :-1]
-    group = np.cumsum(fresh, axis=1) - 1
-    row = np.arange(len(ids))[:, None]
-    total = np.zeros_like(weights)
-    np.add.at(total, (row, group), weights)
-    which = np.zeros_like(ids)
-    which[row, group] = ids
-    top = np.argsort(-total, axis=1, kind="stable")[:, :STENCIL]
-    total = np.take_along_axis(total, top, axis=1)
-    which = np.take_along_axis(which, top, axis=1)
-    return np.where(total > 0, which, 0), total / total.sum(axis=1, keepdims=True)
-
-
-def _lattice(step: int) -> tuple[np.ndarray, np.ndarray]:
-    """Barycentric points of a triangle cut ``step`` times along each side, and the small triangles."""
-    index: dict[tuple[int, int], int] = {}
-    bary: list[tuple[int, int, int]] = []
-    for i in range(step + 1):
-        for j in range(step + 1 - i):
-            index[i, j] = len(bary)
-            bary.append((step - i - j, i, j))
-    local: list[tuple[int, int, int]] = []
-    for i in range(step):
-        for j in range(step - i):
-            local.append((index[i, j], index[i + 1, j], index[i, j + 1]))
-            if i + j < step - 1:
-                local.append((index[i + 1, j], index[i + 1, j + 1], index[i, j + 1]))
-    return np.array(bary) / step, np.array(local)
+def _edges(area: Area, a: np.ndarray, b: np.ndarray, terrain: Terrain | None) -> np.ndarray:
+    """(E, 2, 3) line pieces along the cell sides, each side once."""
+    pair = np.unique(np.sort(np.column_stack([a, b]), axis=1), axis=0)
+    pieces = EDGE_PIECES if terrain is not None and len(pair) <= DRAPED_SIDES else 1
+    t = np.linspace(0.0, 1.0, pieces + 1)
+    ends = np.column_stack([area.facepoints, area.facepoint_z])[pair]
+    points = ends[:, :1] * (1.0 - t)[None, :, None] + ends[:, 1:] * t[None, :, None]
+    if terrain is not None:
+        ground = terrain.sample(points[..., :2].reshape(-1, 2), 1.0).reshape(points.shape[:2])
+        points[..., 2] = np.where(np.isfinite(ground), ground, points[..., 2])
+    return np.stack([points[:, :-1], points[:, 1:]], axis=2).reshape(-1, 2, 3)

@@ -2,7 +2,7 @@ class_name RiverPackage
 extends RefCounted
 ## Reads a .river package written by riverbake and answers questions about it.
 
-const FORMAT := 2
+const FORMAT := 3
 const GRAVITY := 9.80665
 
 var error := ""
@@ -30,6 +30,7 @@ var cells_texture_a: ImageTexture
 var cells_texture_c: ImageTexture
 var centre_texture: ImageTexture
 var lookup_texture: ImageTexture
+var heights_texture: ImageTexture  # ground under the areas that lie on a terrain; null without one
 var cell_edges: Dictionary = {}  # mesh name -> PackedVector3Array of side ends
 var _lookup: PackedInt32Array
 var _width := 0  # cells in one texture row
@@ -105,6 +106,10 @@ func _load_areas() -> void:
 		cells_texture_c = _texture(_bytes("cells_c"), _width, cell_rows * n_times)
 	cells_centre = _floats("cells_centre")
 	centre_texture = _texture(_bytes("cells_centre"), _width, cell_rows)
+	if manifest["heights"] != null:
+		var size := Vector2i(int(manifest["heights"]["columns"]), int(manifest["heights"]["rows"]))
+		heights_texture = ImageTexture.create_from_image(
+				Image.create_from_data(size.x, size.y, false, Image.FORMAT_R16, _bytes("heights")))
 	_lookup = _bytes("lookup_index").to_int32_array()
 	var ids := PackedFloat32Array(Array(_lookup))
 	var found: Dictionary = manifest["lookup"]
