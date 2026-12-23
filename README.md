@@ -71,7 +71,7 @@ godot --path viewer -- path\to\model.river
 
 The hydrograph plays fast (the HUD shows the factor) while ripples and tracers move at true speed.
 
-For scripted pictures and timing, after `--`: `--shot out.png`, `--time <seconds>`, `--look x,z,distance,heading,pitch`, `--cam x,y,z,heading,pitch`, `--mode bird|fly|walk`, `--color 0..4`, `--probe <section>`, `--cell <number>`, `--overlay`, `--exaggeration <n>`, `--ground 0`, `--tracers 0`, `--bench <frames>`.
+For scripted pictures and timing, after `--`: `--shot out.png`, `--time <seconds>`, `--look x,z,distance,heading,pitch`, `--cam x,y,z,heading,pitch`, `--mode bird|fly|walk`, `--color 0..4`, `--probe <section>`, `--cell <number>`, `--overlay`, `--exaggeration <n>`, `--ground 0`, `--tracers 0`, `--size <width>x<height>` (default 1920x1080), and `--bench <frames>`, which prints frames per second, graphics time per frame, load time and memory.
 
 ## Demo
 
@@ -108,7 +108,9 @@ cd baker
 .venv\Scripts\mypy src tests
 ```
 
-The tests use trimmed HEC-RAS results in `baker/tests/data/`. Some run the viewer headless; set `GODOT` to the Godot console executable if it is not at `C:\Software\Godot\editor\`. `tests/make_fixtures.py` rebuilds the fixtures. GitHub runs the same checks on every push and pull request ([.github/workflows/tests.yml](.github/workflows/tests.yml)).
+The tests use trimmed HEC-RAS results in `baker/tests/data/`. Some run the viewer headless; set `GODOT` to the Godot console executable if it is not at `C:\Software\Godot\editor\`. `test_render.py` also opens a window for a few seconds to catch shader errors; it needs a graphics card and is skipped on CI.
+
+`.venv\Scripts\python tests\shots.py -o out\shots` takes pictures of fixed views and measures speed, load time and memory, to compare before and after a change. `tests/make_fixtures.py` rebuilds the fixtures. GitHub runs the same checks on every push and pull request ([.github/workflows/tests.yml](.github/workflows/tests.yml)).
 
 ## What is exact and what is estimated
 
