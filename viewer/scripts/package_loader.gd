@@ -19,7 +19,20 @@ var comparison: Dictionary = {}  # name and largest change of a second plan; emp
 var results_c: PackedFloat32Array  # (time, section, 4): change in stage, valid, other stage, unused
 var texture_c: ImageTexture
 var meshes: Dictionary = {}  # name -> ArrayMesh
-var mesh_kinds: Dictionary = {}  # name -> "reach" or "junction"
+var mesh_kinds: Dictionary = {}  # name -> "reach", "junction" or "area"
+var areas: Array = []  # 2D flow areas: name, mesh, first, count, perimeter
+var n_cells := 0
+var cell_rows := 0  # texture rows one output time takes
+var cells_a: PackedFloat32Array  # (time, cell, 4): stage, velocity x, velocity z, depth
+var cells_c: PackedFloat32Array  # (time, cell, 4): change in stage, valid, other stage, unused
+var cells_centre: PackedFloat32Array  # (cell, 4): x, lowest ground, z, size
+var cells_texture_a: ImageTexture
+var cells_texture_c: ImageTexture
+var centre_texture: ImageTexture
+var lookup_texture: ImageTexture
+var cell_edges: Dictionary = {}  # mesh name -> PackedVector3Array of side ends
+var _lookup: PackedInt32Array
+var _width := 0  # cells in one texture row
 var ground: ArrayMesh
 var solids: Dictionary = {}  # name -> ArrayMesh of a structure or gate
 var lanes_position: ImageTexture
@@ -49,14 +62,19 @@ func _load(path: String) -> void:
 	n_sections = int(manifest["n_sections"])
 	n_times = times.size()
 	profiles = manifest.get("profiles", [])
-	results_a = _floats("results_a")
-	results_b = _floats("results_b")
-	texture_a = _texture(_bytes("results_a"), n_sections, n_times)
-	texture_b = _texture(_bytes("results_b"), n_sections, n_times)
+	if n_sections > 0:
+		results_a = _floats("results_a")
+		results_b = _floats("results_b")
+		texture_a = _texture(_bytes("results_a"), n_sections, n_times)
+		texture_b = _texture(_bytes("results_b"), n_sections, n_times)
 	if manifest.get("compare") != null:
 		comparison = manifest["compare"]
-		results_c = _floats("results_c")
-		texture_c = _texture(_bytes("results_c"), n_sections, n_times)
+		if n_sections > 0:
+			results_c = _floats("results_c")
+			texture_c = _texture(_bytes("results_c"), n_sections, n_times)
+	areas = manifest["areas"]
+	if not areas.is_empty():
+		_load_areas()
 	for entry: Dictionary in manifest["meshes"]:
 		var mesh_name: String = entry["name"]
 		meshes[mesh_name] = _channel_mesh(mesh_name)
@@ -69,9 +87,34 @@ func _load(path: String) -> void:
 			solids[gate["mesh"]] = _solid_mesh(gate["mesh"])
 	lane_count = int(manifest["lanes"]["count"])
 	lane_samples = int(manifest["lanes"]["samples"])
-	lanes_position = _texture(_bytes("lanes_position"), lane_samples, lane_count)
-	lanes_data = _texture(_bytes("lanes_data"), lane_samples, lane_count)
+	if lane_count > 0:
+		lanes_position = _texture(_bytes("lanes_position"), lane_samples, lane_count)
+		lanes_data = _texture(_bytes("lanes_data"), lane_samples, lane_count)
 	_zip.close()
+
+
+func _load_areas() -> void:
+	var layout: Dictionary = manifest["cells"]
+	n_cells = int(layout["count"])
+	_width = int(layout["width"])
+	cell_rows = int(layout["rows"])
+	cells_a = _floats("cells_a")
+	cells_texture_a = _texture(_bytes("cells_a"), _width, cell_rows * n_times)
+	if not comparison.is_empty():
+		cells_c = _floats("cells_c")
+		cells_texture_c = _texture(_bytes("cells_c"), _width, cell_rows * n_times)
+	cells_centre = _floats("cells_centre")
+	centre_texture = _texture(_bytes("cells_centre"), _width, cell_rows)
+	_lookup = _bytes("lookup_index").to_int32_array()
+	var ids := PackedFloat32Array(Array(_lookup))
+	var found: Dictionary = manifest["lookup"]
+	lookup_texture = ImageTexture.create_from_image(Image.create_from_data(int(found["columns"]),
+			int(found["rows"]), false, Image.FORMAT_RF, ids.to_byte_array()))
+	for area: Dictionary in areas:
+		var mesh_name: String = area["mesh"]
+		meshes[mesh_name] = _channel_mesh(mesh_name)
+		mesh_kinds[mesh_name] = "area"
+		cell_edges[mesh_name] = _bytes(mesh_name + "/edges").to_vector3_array()
 
 
 func _bytes(entry: String) -> PackedByteArray:
@@ -188,4 +231,74 @@ func series(section: int, channel: int) -> PackedFloat32Array:
 	var offset := float(manifest["origin"][2]) if channel == 0 else 0.0
 	for t in n_times:
 		out[t] = results_a[(t * n_sections + section) * 4 + channel] + offset
+	return out
+
+
+## The 2D cell at a plan position in viewer coordinates, or -1.
+func cell_at(x: float, z: float) -> int:
+	if areas.is_empty():
+		return -1
+	var found: Dictionary = manifest["lookup"]
+	var column := floori((x - float(found["origin"][0])) / float(found["step"]))
+	var row := floori((z - float(found["origin"][1])) / float(found["step"]))
+	if column < 0 or row < 0 or column >= int(found["columns"]) or row >= int(found["rows"]):
+		return -1
+	return _lookup[row * int(found["columns"]) + column]
+
+
+## Name of the area a cell belongs to, and its number within it.
+func cell_label(cell: int) -> String:
+	for area: Dictionary in areas:
+		var local := cell - int(area["first"])
+		if local >= 0 and local < int(area["count"]):
+			return "%s · cell %d" % [area["name"], local]
+	return "cell %d" % cell
+
+
+func _cell_index(time_index: int, cell: int) -> int:
+	return (time_index * cell_rows * _width + cell) * 4
+
+
+func _cell_value(table: PackedFloat32Array, cell: int, channel: int, frame: float) -> float:
+	var t0 := int(frame)
+	var t1 := mini(t0 + 1, n_times - 1)
+	return lerpf(table[_cell_index(t0, cell) + channel], table[_cell_index(t1, cell) + channel], frame - t0)
+
+
+## The probe panel's values for one 2D cell (stage is absolute).
+func probe_cell(cell: int, time: float) -> Dictionary:
+	var frame := frame_of(time)
+	var velocity := Vector2(_cell_value(cells_a, cell, 1, frame), _cell_value(cells_a, cell, 2, frame))
+	var offset := float(manifest["origin"][2])
+	var values := {
+		"stage": _cell_value(cells_a, cell, 0, frame) + offset,
+		"depth": _cell_value(cells_a, cell, 3, frame),
+		"velocity": velocity.length(),
+		"heading": fposmod(rad_to_deg(atan2(velocity.x, -velocity.y)), 360.0),
+		"ground": cells_centre[cell * 4 + 1] + offset,
+	}
+	if not comparison.is_empty() and _cell_value(cells_c, cell, 1, frame) > 0.999:
+		values["change"] = _cell_value(cells_c, cell, 0, frame)
+	return values
+
+
+## Water surface (channel 0) or speed (channel 1) of one cell at every output time.
+func cell_series(cell: int, channel: int) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	out.resize(n_times)
+	var offset := float(manifest["origin"][2])
+	for t in n_times:
+		var at := _cell_index(t, cell)
+		out[t] = cells_a[at] + offset if channel == 0 else Vector2(cells_a[at + 1], cells_a[at + 2]).length()
+	return out
+
+
+## The second plan's water surface in one cell; NaN where there is none.
+func other_cell_series(cell: int) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	out.resize(n_times)
+	var offset := float(manifest["origin"][2])
+	for t in n_times:
+		var at := _cell_index(t, cell)
+		out[t] = cells_c[at + 2] + offset if cells_c[at + 1] > 0.5 else NAN
 	return out

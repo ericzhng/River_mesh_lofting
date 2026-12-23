@@ -1,11 +1,12 @@
 class_name MapView
 extends Control
-## Overview map of the centerlines with the camera position. Click to jump.
+## Overview map of the centerlines and 2D areas with the camera position. Click to jump.
 
 signal picked(x: float, z: float)
 
 var rig: CameraRig
 var _lines: Array[PackedVector2Array] = []
+var _areas: Array[PackedVector2Array] = []
 var _origin := Vector2.ZERO
 var _scale := 1.0
 
@@ -23,6 +24,16 @@ func setup(package: RiverPackage, camera_rig: CameraRig) -> void:
 			high = high.max(point)
 			line.append(point)
 		_lines.append(line)
+	_areas.clear()
+	for area: Dictionary in package.manifest["areas"]:
+		var ring := PackedVector2Array()
+		for p: Array in area["perimeter"]:
+			var point := Vector2(p[0], p[1])
+			low = low.min(point)
+			high = high.max(point)
+			ring.append(point)
+		ring.append(ring[0])
+		_areas.append(ring)
 	var span := (high - low).max(Vector2.ONE)
 	_scale = minf((size.x - 20.0) / span.x, (size.y - 20.0) / span.y)
 	_origin = (low + high) / 2.0
@@ -34,6 +45,11 @@ func _to_map(point: Vector2) -> Vector2:
 
 func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.55))
+	for ring in _areas:
+		var outline := PackedVector2Array()
+		for p in ring:
+			outline.append(_to_map(p))
+		draw_polyline(outline, Color(0.3, 0.55, 0.75), 1.5, true)
 	for line in _lines:
 		var shown := PackedVector2Array()
 		for p in line:

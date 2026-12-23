@@ -7,22 +7,28 @@ from __future__ import annotations
 
 import json
 import zipfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import numpy as np
+import shapely
 
 from . import apron, compare, flow, junction, structures
+from . import areas as cell_meshes
 from .hecras import FOOT
 from .layout import Layout, layout
 from .loft import Columns, Strip, column_counts, columns, join, loft_reaches
-from .mesh import Mesh, from_strip, merge
+from .mesh import Mesh, from_strip
 from .model import Model
 from .terrain import Terrain
 
 FORMAT = 2
 MAX_TEXTURE = 16384
 MAX_VERTICES = 2_000_000
+CELL_WIDTH = 4096
+FILM = 0.001  # cells shallower than this are dry [m]
 
 
 @dataclass
@@ -50,6 +56,8 @@ class Scene:
     flows: list[flow.SectionFlow]
     ds: float
     dn: float
+    areas: list[cell_meshes.AreaMesh]
+    lookup: cell_meshes.Lookup | None
 
 
 def build_scene(model: Model, options: Options) -> Scene:
@@ -69,12 +77,14 @@ def build_scene(model: Model, options: Options) -> Scene:
         raise ValueError(f"Unknown interpolation: {options.interp}")
     placement = layout(model)
     widths = [s.right_bank - s.left_bank for s in model.sections]
-    width = max(float(np.median(widths)), 1.0)
+    width = max(float(np.median(widths)), 1.0) if widths else 0.0
     ds = options.ds or float(np.clip(width / 4.0, 1.0, 20.0))
     dn = options.dn or float(np.clip(width / 24.0, 0.25, 5.0))
-    counts = column_counts(model.sections, dn)
-    cols = [columns(s, p, counts) for s, p in zip(model.sections, placement.placed, strict=True)]
-    full = loft_reaches(model, placement, cols, ds, width, options.interp)
+    counts, cols, full = [], [], []
+    if model.sections:
+        counts = column_counts(model.sections, dn)
+        cols = [columns(s, p, counts) for s, p in zip(model.sections, placement.placed, strict=True)]
+        full = loft_reaches(model, placement, cols, ds, width, options.interp)
     vertices = sum(s.z.size for s in full)
     if vertices > MAX_VERTICES:
         raise ValueError(f"{vertices} vertices; use a larger --ds or --dn (now {ds:g} m, {dn:g} m).")
@@ -93,17 +103,39 @@ def build_scene(model: Model, options: Options) -> Scene:
     for k, strip in enumerate(trimmed):
         meshes[f"reach:{k}"] = from_strip(strip)
 
-    ground = None
     terrain = _terrain(model, placement, options)
+    cells = []
+    first = 0
+    for area in model.areas:
+        cells.append(cell_meshes.build(area, first, terrain))
+        first += len(area.cells)
+
+    ground = None
+    outlines = [shapely.make_valid(shapely.Polygon(a.perimeter)) for a in model.areas]
     reach_of_land = (3.0, 30.0, 300.0) if terrain is None else (15.0, 500.0, 2000.0)
     factor, least, most = reach_of_land
+    if not model.sections:  # no channel width to go by: a tenth of the flooded area's size
+        factor, width = 0.1, float(np.sqrt(sum(o.area for o in outlines)))
+        least = min(least, 10.0) if terrain is None else least
     apron_width = options.apron if options.apron is not None else float(np.clip(factor * width, least, most))
     if apron_width > 0:
-        channel = merge(list(meshes.values()))
-        ground = apron.build(junction.footprint(trimmed + patched), channel.points, apron_width, terrain)
+        rim = [m.points for m in meshes.values()] + [m.points for m in cells]
+        footprint = [junction.footprint(trimmed + patched)] if full else []
+        ground = apron.build(shapely.union_all(footprint + outlines), np.concatenate(rim), apron_width, terrain)
 
     return Scene(
-        placement, cols, counts, full, meshes, _routes(model, full, links), ground, flow.all_sections(model), ds, dn
+        placement,
+        cols,
+        counts,
+        full,
+        meshes,
+        _routes(model, full, links),
+        ground,
+        flow.all_sections(model),
+        ds,
+        dn,
+        cells,
+        cell_meshes.lookup(model.areas) if model.areas else None,
     )
 
 
@@ -117,7 +149,8 @@ def _terrain(model: Model, placement: Layout, options: Options) -> Terrain | Non
     if not terrain.same_projection(model.projection):
         model.notes.append("The terrain's projection differs from the model's; it may be misplaced.")
     west, south, east, north = terrain.bounds
-    x, y = np.concatenate([s.cut_line for s in model.sections]).T
+    outlines = [s.cut_line for s in model.sections] + [a.perimeter for a in model.areas]
+    x, y = np.concatenate(outlines).T
     if x.max() < west or x.min() > east or y.max() < south or y.min() > north:
         model.notes.append("Terrain ignored: it does not overlap the model.")
         return None
@@ -150,6 +183,8 @@ def lanes(scene: Scene) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         Position (lanes, samples, 4: east, north, bed, n), section data (lanes, samples, 4: i0, i1,
         fraction, offset) and the length of every lane.
     """
+    if not scene.routes:
+        return np.zeros((0, 0, 4)), np.zeros((0, 0, 4)), np.zeros(0)
     c = scene.counts
     last = sum(c)
     channel = np.linspace(c[0], c[0] + c[1] + c[2], 14)[1:-1]
@@ -183,7 +218,15 @@ def lanes(scene: Scene) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 
 def _stride(model: Model) -> int:
     """Keep every how many output times, so that they fit a texture."""
-    return max(1, int(np.ceil(len(model.results.time_s) / MAX_TEXTURE)))
+    rows = _cell_layout(model)[1] if model.areas else 1
+    return max(1, int(np.ceil(len(model.results.time_s) * rows / MAX_TEXTURE)))
+
+
+def _cell_layout(model: Model) -> tuple[int, int]:
+    """Width of the cell textures and the number of their rows that one output time takes."""
+    count = sum(len(a.cells) for a in model.areas)
+    width = min(count, CELL_WIDTH)
+    return width, int(np.ceil(count / width))
 
 
 def results_arrays(model: Model, scene: Scene, z0: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -193,6 +236,10 @@ def results_arrays(model: Model, scene: Scene, z0: float) -> tuple[np.ndarray, n
     if stride > 1:
         model.notes.append(f"Only every {stride}th output time is kept.")
     centre = np.array([p.centre_station for p in scene.placement.placed])
+
+    if not model.sections:
+        empty = np.zeros((len(res.time_s), 0, 4))[::stride]
+        return empty, empty, res.time_s[::stride]
 
     def stack(name: str) -> np.ndarray:
         return np.stack([getattr(f, name) for f in scene.flows], axis=1)
@@ -220,9 +267,11 @@ def write(model: Model, scene: Scene, path: str | Path, other: Model | None = No
     if len(model.sections) > MAX_TEXTURE:
         raise ValueError(f"{len(model.sections)} sections; the limit is {MAX_TEXTURE}.")
     path = Path(path)
-    xy = np.concatenate([m.xy for m in scene.meshes.values()])
+    outlines = [m.xy for m in scene.meshes.values()] + [m.points[:, :2] for m in scene.areas]
+    xy = np.concatenate(outlines)
     x0, y0 = np.round((xy.min(axis=0) + xy.max(axis=0)) / 2.0)
-    z0 = float(np.floor(min(s.elevation.min() for s in model.sections)))
+    lowest = [s.elevation.min() for s in model.sections] + [a.min_z.min() for a in model.areas]
+    z0 = float(np.floor(min(lowest)))
 
     def local(points: np.ndarray) -> np.ndarray:
         return np.stack([points[..., 0] - x0, points[..., 2] - z0, y0 - points[..., 1]], axis=-1)
@@ -259,13 +308,19 @@ def write(model: Model, scene: Scene, path: str | Path, other: Model | None = No
 
     comparison = None
     if other is not None:
-        chainage = np.array([placed.chainage for placed in scene.placement.placed])
-        theirs = compare.other_stage(model, other, chainage)[:: _stride(model)]
-        change = theirs - z0 - a[..., 0]
-        valid = np.isfinite(change)
-        change = np.where(valid, change, 0.0)
-        arrays["results_c"] = np.stack([change, valid, a[..., 0] + change, np.zeros_like(change)], axis=-1)
-        comparison = {"name": other.name, "max_change": max(float(np.abs(change).max()), 0.01)}
+        largest = 0.01
+        if model.sections:
+            chainage = np.array([placed.chainage for placed in scene.placement.placed])
+            theirs = compare.other_stage(model, other, chainage)[:: _stride(model)]
+            arrays["results_c"], found = _changes(theirs - z0, a[..., 0])
+            largest = max(largest, found)
+        if model.areas:
+            theirs = compare.other_cells(model, other)[:: _stride(model)]
+            ours = np.concatenate([area.stage for area in model.areas], axis=1)[:: _stride(model)]
+            width, rows = _cell_layout(model)
+            arrays["cells_c"], found = _changes(_padded(theirs - z0, width * rows), _padded(ours - z0, width * rows))
+            largest = max(largest, found)
+        comparison = {"name": other.name, "max_change": largest}
 
     sections = []
     for i, (section, placed) in enumerate(zip(model.sections, scene.placement.placed, strict=True)):
@@ -304,9 +359,20 @@ def write(model: Model, scene: Scene, path: str | Path, other: Model | None = No
             }
         )
     built = _structures(model, scene, len(times), local, arrays)
+    flooded, cell_layout, lookup = _areas(model, scene, (x0, y0, z0), local, turn, arrays)
 
-    depth = max(float((model.results.stage[:, i] - s.elevation.min()).max()) for i, s in enumerate(model.sections))
-    everything = np.concatenate([local(m.points) for m in scene.meshes.values()])
+    depths = [float((model.results.stage[:, i] - s.elevation.min()).max()) for i, s in enumerate(model.sections)]
+    speeds = [float(np.abs(a[..., 2]).max())] if model.sections else []
+    stages = [a[..., 0].ravel()] if model.sections else []
+    for area in model.areas:
+        wet = area.depth > FILM
+        if wet.any():
+            depths.append(float(area.depth.max()))
+            speeds.append(float(np.linalg.norm(area.velocity[wet], axis=1).max()))
+            stages.append(area.stage[wet] - z0)
+    stage = np.concatenate(stages) if stages else np.zeros(1)
+    surfaces = [m.points for m in scene.meshes.values()] + [m.points for m in scene.areas]
+    everything = local(np.concatenate(surfaces))
     manifest = {
         "format": FORMAT,
         "name": model.name,
@@ -324,14 +390,17 @@ def write(model: Model, scene: Scene, path: str | Path, other: Model | None = No
         "lanes": {"count": len(lengths), "samples": position.shape[1], "lengths": lengths.tolist()},
         "bounds": {"min": everything.min(axis=0).tolist(), "max": everything.max(axis=0).tolist()},
         "max": {
-            "depth": max(depth, 0.1),
-            "velocity": max(float(np.abs(a[..., 2]).max()), 0.1),
-            "stage_low": float(a[..., 0].min()),
-            "stage_high": float(a[..., 0].max()),
+            "depth": max([*depths, 0.1]),
+            "velocity": max([*speeds, 0.1]),
+            "stage_low": float(np.min(stage)),
+            "stage_high": float(np.max(stage)),
         },
         "sections": sections,
         "reaches": reaches,
         "structures": built,
+        "areas": flooded,
+        "cells": cell_layout,
+        "lookup": lookup,
     }
     path.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=3) as archive:
@@ -342,7 +411,13 @@ def write(model: Model, scene: Scene, path: str | Path, other: Model | None = No
     return path
 
 
-def _structures(model: Model, scene: Scene, n_times: int, local, arrays: dict) -> list[dict]:  # noqa: ANN001
+def _structures(
+    model: Model,
+    scene: Scene,
+    n_times: int,
+    local: Callable[[np.ndarray], np.ndarray],
+    arrays: dict[str, np.ndarray],
+) -> list[dict[str, Any]]:
     """Add the meshes of every structure to ``arrays`` and describe them."""
     described = []
     for k, structure in enumerate(model.structures):
@@ -365,3 +440,81 @@ def _structures(model: Model, scene: Scene, n_times: int, local, arrays: dict) -
             {"kind": structure.kind, "rs": structure.rs, "reach_index": structure.reach, "mesh": name, "gates": gates}
         )
     return described
+
+
+def _changes(theirs: np.ndarray, ours: np.ndarray) -> tuple[np.ndarray, float]:
+    """Texture of the change from ``ours`` to ``theirs`` (NaN where unknown), and the largest change."""
+    change = theirs - ours
+    valid = np.isfinite(change)
+    change = np.where(valid, change, 0.0)
+    texture = np.stack([change, valid, ours + change, np.zeros_like(change)], axis=-1)
+    return texture, float(np.abs(change).max())
+
+
+def _padded(values: np.ndarray, width: int) -> np.ndarray:
+    """(times, cells) filled up with zeros to whole texture rows."""
+    return np.pad(values, ((0, 0), (0, width - values.shape[1])))
+
+
+def _areas(
+    model: Model,
+    scene: Scene,
+    origin: tuple[float, float, float],
+    local: Callable[[np.ndarray], np.ndarray],
+    turn: Callable[[np.ndarray], np.ndarray],
+    arrays: dict[str, np.ndarray],
+) -> tuple[list[dict[str, Any]], dict[str, int] | None, dict[str, Any] | None]:
+    """Add the meshes and results of the 2D areas to ``arrays``; returns their three manifest entries."""
+    if scene.lookup is None:
+        return [], None, None
+    x0, y0, z0 = origin
+    width, rows = _cell_layout(model)
+    described = []
+    first = 0
+    for k, (area, mesh) in enumerate(zip(model.areas, scene.areas, strict=True)):
+        name = f"area_{k}"
+        arrays[f"{name}/position"] = local(mesh.points)
+        arrays[f"{name}/normal"] = turn(mesh.normals())
+        arrays[f"{name}/sections"] = mesh.cell
+        arrays[f"{name}/weights"] = mesh.weight
+        unused = np.zeros_like(mesh.n)
+        arrays[f"{name}/data"] = np.column_stack([mesh.own, mesh.n, unused, unused])
+        arrays[f"{name}/index"] = mesh.tri
+        arrays[f"{name}/edges"] = local(mesh.edges.reshape(-1, 3))
+        perimeter = np.column_stack([area.perimeter[:, 0] - x0, y0 - area.perimeter[:, 1]])
+        described.append(
+            {
+                "name": area.name,
+                "mesh": name,
+                "first": first,
+                "count": len(area.cells),
+                "perimeter": np.round(perimeter, 3).tolist(),
+            }
+        )
+        first += len(area.cells)
+
+    keep = slice(None, None, _stride(model))
+    stage = np.concatenate([a.stage for a in model.areas], axis=1)[keep]
+    depth = np.concatenate([a.depth for a in model.areas], axis=1)[keep]
+    velocity = np.concatenate([a.velocity for a in model.areas], axis=1)[keep]
+    wet = depth > FILM
+    arrays["cells_a"] = np.stack(
+        [_padded(v, width * rows) for v in (stage - z0, velocity[..., 0] * wet, -velocity[..., 1] * wet, depth * wet)],
+        axis=-1,
+    )
+    centres = np.concatenate([a.centres for a in model.areas])
+    bed = np.concatenate([a.min_z for a in model.areas])
+    size = np.concatenate([cell_meshes.radius(a) for a in model.areas])
+    table = np.column_stack([centres[:, 0] - x0, bed - z0, y0 - centres[:, 1], size])
+    arrays["cells_centre"] = np.pad(table, ((0, width * rows - len(table)), (0, 0)))
+
+    found = scene.lookup
+    arrays["lookup_index"] = found.cell[::-1]  # rows from north to south, as viewer z grows
+    north = found.origin[1] + found.step * found.cell.shape[0]
+    lookup = {
+        "origin": [float(found.origin[0] - x0), float(y0 - north)],
+        "step": found.step,
+        "columns": found.cell.shape[1],
+        "rows": found.cell.shape[0],
+    }
+    return described, {"width": width, "rows": rows, "count": first}, lookup

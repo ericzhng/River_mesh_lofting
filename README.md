@@ -1,6 +1,6 @@
 # River Viewer
 
-A 3D view of a HEC-RAS 1D river network at true dimensions, with water level, depth and speed driven by the computed results. Fly over it, move freely, or walk along the channel.
+A 3D view of a HEC-RAS model (1D river network, 2D flow areas, or both) at true dimensions, with water level, depth and speed driven by the computed results. Fly over it, move freely, or walk along the channel.
 
 ```
 model.p01.hdf  ──►  riverbake (Python)  ──►  model.river  ──►  River Viewer (Godot)
@@ -9,7 +9,7 @@ HEC-RAS results     refine and check        meshes + results   view, play back, 
 
 | Folder | Contents |
 |---|---|
-| `baker/` | `riverbake`: reads a plan HDF file, builds the fine mesh between cross-sections, writes a `.river` package |
+| `baker/` | `riverbake`: reads a plan HDF file, builds the fine mesh between cross-sections and over 2D cells, writes a `.river` package |
 | `viewer/` | Godot 4.8 project of the viewer |
 | `demo/confluence/` | Script that writes and computes the demo river in HEC-RAS 7.0.2 |
 | `docs/PLAN.md` | Design plan |
@@ -38,10 +38,10 @@ Compute an unsteady or steady plan in HEC-RAS, then:
 
 | Option | Meaning |
 |---|---|
-| `--ds`, `--dn` | Mesh spacing along and across the river [m]; chosen from the channel width by default |
+| `--ds`, `--dn` | Mesh spacing along and across a 1D river [m]; chosen from the channel width by default |
 | `--interp pchip` | Smoother bed between sections; default is linear, like HEC-RAS |
 | `--compare` | A second computed plan of the same river, for before-and-after studies: adds a "water level change" colour mode (its level minus this plan's) and its level in the section panel |
-| `--terrain` | Terrain raster (`.tif` or `.vrt`, such as the one HEC-RAS uses) for the ground beside the channel, in the project's coordinates and units |
+| `--terrain` | Terrain raster (`.tif` or `.vrt`, such as the one HEC-RAS uses) for the ground beside the channel and inside 2D cells, in the project's coordinates and units |
 | `--apron` | Width of the ground drawn beyond the sections [m]; `0` for none |
 
 ## View it
@@ -59,18 +59,19 @@ godot --path viewer -- path\to\model.river
 | Right drag, middle drag or Shift + left drag | Pan |
 | Wheel | Zoom toward the cursor. In flight or walking, while a button is held: speed |
 | Left click on a cross-section | Profile, water level, flow, velocity, hydrographs |
+| Left click on a 2D cell | Water level, depth, velocity and direction, hydrographs |
 | `W` `A` `S` `D`, `Q` `E`, Shift | Move, down and up, faster |
 | Click the overview map | Jump there. The arrow marks the middle of a bird view, or where you stand |
 | Space, `,` `.` | Play or pause, hydrograph speed |
 | `[` `]` | Speed of ripples and tracers |
 | `C` | Colour: realistic, depth, velocity, water surface, and water level change when baked with `--compare` |
-| `X` `T` `G` | Cross-sections, tracers, ground |
+| `X` `T` `G` | Cross-sections and cell outlines, tracers, ground |
 | `-` `=` | Vertical exaggeration (1 = true scale) |
 | `R`, `O`, `H` | Reset view, open, help |
 
 The hydrograph plays fast (the HUD shows the factor) while ripples and tracers move at true speed.
 
-For scripted pictures and timing, after `--`: `--shot out.png`, `--time <seconds>`, `--look x,z,distance,heading,pitch`, `--cam x,y,z,heading,pitch`, `--mode bird|fly|walk`, `--color 0..4`, `--probe <section>`, `--overlay`, `--exaggeration <n>`, `--ground 0`, `--tracers 0`, `--bench <frames>`.
+For scripted pictures and timing, after `--`: `--shot out.png`, `--time <seconds>`, `--look x,z,distance,heading,pitch`, `--cam x,y,z,heading,pitch`, `--mode bird|fly|walk`, `--color 0..4`, `--probe <section>`, `--cell <number>`, `--overlay`, `--exaggeration <n>`, `--ground 0`, `--tracers 0`, `--bench <frames>`.
 
 ## Demo
 
@@ -119,13 +120,17 @@ The tests use trimmed HEC-RAS results in `baker/tests/data/`. Some run the viewe
 | Speed across a section | Estimated from depth and Manning's n, scaled to carry the HEC-RAS flow. On the compound test section it differs from the HEC-RAS flow distribution by 0.06 m/s on average and 0.15 m/s at most |
 | Junction surface | Estimated: HEC-RAS 1D has no geometry there (tinted when cross-sections are shown) |
 | Bridges, inline structures, culverts, gates | Sizes, levels and gate openings from HEC-RAS. Arch culverts are drawn as half ellipses on upright sides, radial gates as a curved leaf that lifts straight |
+| 2D water level and depth | HEC-RAS cell results: it decides which cells are wet. Between cells the level is interpolated from the wet neighbours |
+| 2D velocity | One vector per cell, fitted to the HEC-RAS velocities normal to its faces |
+| Ground inside 2D cells | The terrain raster if one is given (`--terrain`), so the shoreline is as detailed as the raster; otherwise flat between the cell corners and a centre estimated from them and the cell's lowest point |
 | Ground beyond the sections | The terrain raster if one is given, eased into the bank heights next to the channel; otherwise decoration only |
 
 ## Limits
 
-- 1D networks only: 2D flow areas are not shown.
+- 2D structures and connections are not drawn, and `--compare` needs the same 2D mesh in both plans.
+- Without `--terrain`, a channel only a cell or two wide looks coarser than HEC-RAS computes it.
 - A steady plan plays its profiles one at a time, without blending between them.
 - Lateral structures and storage-area connections are not drawn.
 - Tested with HEC-RAS 7.0.2 results.
-- At most 16,384 cross-sections and 16,384 time steps (longer runs are thinned).
+- At most 16,384 cross-sections and 16,384 time steps (longer runs are thinned; large 2D meshes are thinned sooner). A 2D mesh is limited to 1.5 million drawn vertices, roughly 100,000 cells.
 - If map coordinates do not agree with section widths or reach lengths, reaches are drawn straight from their lengths and the viewer says so.

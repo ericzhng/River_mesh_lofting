@@ -52,6 +52,34 @@ def other_stage(base: Model, other: Model, chainage: np.ndarray) -> np.ndarray:
     return np.asarray(ours.stage + change)
 
 
+def other_cells(base: Model, other: Model) -> np.ndarray:
+    """The second plan's water surface in the base plan's 2D cells.
+
+    Areas are matched by name and must have the same cells.
+
+    Args:
+        base: Plan being shown; notes are appended to it.
+        other: Plan it is compared with.
+
+    Returns:
+        (n_times, n_cells) water surface [m] over all areas, NaN where there is nothing to compare.
+    """
+    theirs = {area.name: area for area in other.areas}
+    columns = []
+    for area in base.areas:
+        match = theirs.get(area.name)
+        stage = np.full(area.stage.shape, np.nan)
+        if match is None or match.centres.shape != area.centres.shape or not np.allclose(match.centres, area.centres):
+            base.notes.append(f"2D flow area {area.name} has no identical mesh in {other.name}; not compared.")
+        else:
+            times = base.results.time_s
+            inside = (times >= other.results.time_s[0] - 1.0) & (times <= other.results.time_s[-1] + 1.0)
+            for i in range(stage.shape[1]):
+                stage[inside, i] = np.interp(times[inside], other.results.time_s, match.stage[:, i])
+        columns.append(stage)
+    return np.concatenate(columns, axis=1)
+
+
 def _rows(base: Model, other: Model) -> np.ndarray:
     """The second plan's stages, one row per base output."""
     ours, theirs = base.results, other.results

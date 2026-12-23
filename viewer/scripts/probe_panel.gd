@@ -1,8 +1,10 @@
 class_name ProbePanel
 extends Control
-## One cross-section: its profile with the current water level, and stage and flow hydrographs.
+## One cross-section (profile with the water level, stage and flow hydrographs) or one 2D cell
+## (its values, stage and velocity hydrographs).
 
 var section := -1
+var cell := -1
 var time := 0.0
 
 var _package: RiverPackage
@@ -19,6 +21,7 @@ func setup(package: RiverPackage, units: Units) -> void:
 
 
 func open(index: int) -> void:
+	cell = -1
 	section = index
 	_stage = _package.series(index, 0)
 	_flow = _package.series(index, 1)
@@ -26,8 +29,20 @@ func open(index: int) -> void:
 	visible = true
 
 
+func open_cell(index: int) -> void:
+	if index < 0 or index >= _package.n_cells:
+		return
+	section = -1
+	cell = index
+	_stage = _package.cell_series(index, 0)
+	_flow = _package.cell_series(index, 1)
+	_other = PackedFloat32Array() if _package.comparison.is_empty() else _package.other_cell_series(index)
+	visible = true
+
+
 func close() -> void:
 	section = -1
+	cell = -1
 	visible = false
 
 
@@ -35,7 +50,30 @@ func _text(at: Vector2, text: String, color := Color.WHITE, font_size := 14) -> 
 	draw_string(get_theme_default_font(), at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, color)
 
 
+func _draw_cell() -> void:
+	draw_rect(Rect2(Vector2.ZERO, size), Color(0.04, 0.06, 0.08, 0.88))
+	var now := _package.probe_cell(cell, time)
+	_text(Vector2(12, 22), _package.cell_label(cell), Color(1.0, 0.85, 0.2), 15)
+	_text(Vector2(12, 42), "water surface %s    lowest ground %s" % [
+			_units.length(now["stage"]) if now["depth"] > 0.001 else "dry", _units.length(now["ground"])])
+	var moving: String = " toward %.0f°" % now["heading"] if now["velocity"] > 0.005 else ""
+	_text(Vector2(12, 60), "depth %s    velocity %s%s" % [
+			_units.length(now["depth"]), _units.speed(now["velocity"]), moving])
+	if now.has("change"):
+		var sign_ := "+" if now["change"] >= 0.0 else ""
+		_text(Vector2(12, 78), "%s: %s%s" % [_package.comparison["name"], sign_, _units.length(now["change"])],
+				Color(1.0, 0.65, 0.3), 12)
+	var title := "water surface"
+	if not _other.is_empty():
+		title += " (orange: %s)" % _package.comparison["name"]
+	_draw_series(Rect2(12, 92, size.x - 24, 130), _stage, title, _units.length, _other)
+	_draw_series(Rect2(12, 232, size.x - 24, 130), _flow, "velocity", _units.speed)
+
+
 func _draw() -> void:
+	if cell >= 0:
+		_draw_cell()
+		return
 	if section < 0:
 		return
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0.04, 0.06, 0.08, 0.88))

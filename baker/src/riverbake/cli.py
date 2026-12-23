@@ -26,9 +26,18 @@ def summary(model: Model) -> str:
         when = f"{len(res.time_s)} output times from {res.start}, {res.time_s[-1] / 3600:.1f} h"
     lines = [
         f"{model.name}: {len(model.sections)} cross-sections, {len(model.reaches)} reaches, "
-        f"{len(model.junctions)} junctions ({model.units} source units, shown in metric)",
-        f"  {when}; stage {res.stage.min():.2f} to {res.stage.max():.2f} m, peak flow {res.flow.max():.1f} m3/s",
+        f"{len(model.junctions)} junctions, {len(model.areas)} 2D flow areas "
+        f"({model.units} source units, shown in metric)",
+        f"  {when}",
     ]
+    if model.sections:
+        lines[-1] += f"; stage {res.stage.min():.2f} to {res.stage.max():.2f} m, peak flow {res.flow.max():.1f} m3/s"
+    for area in model.areas:
+        speed = np.linalg.norm(area.velocity, axis=2)[area.depth > package.FILM]
+        lines.append(
+            f"  2D area {area.name}: {len(area.cells)} cells, deepest {area.depth.max():.2f} m, "
+            f"fastest {speed.max() if speed.size else 0.0:.2f} m/s"
+        )
     for reach in model.reaches:
         members = [model.sections[i] for i in reach.sections]
         length = sum(s.length_channel for s in members[:-1])

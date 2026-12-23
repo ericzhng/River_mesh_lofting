@@ -1,0 +1,173 @@
+"""2D flow areas: reading, meshing, packaging and the viewer's answers about cells."""
+
+from __future__ import annotations
+
+import copy
+import json
+import subprocess
+import zipfile
+from pathlib import Path
+
+import h5py
+import numpy as np
+import pytest
+from conftest import DATA, load
+from test_package import GODOT, VIEWER
+
+from riverbake import areas, package
+from riverbake.hecras import _cell_velocity
+from riverbake.terrain import Terrain
+
+
+def _plan_areas(mesh: areas.AreaMesh, count: int, first: int = 0) -> np.ndarray:
+    a, b, c = (mesh.points[mesh.tri[:, k], :2] for k in range(3))
+    size = 0.5 * np.abs((b - a)[:, 0] * (c - a)[:, 1] - (b - a)[:, 1] * (c - a)[:, 0])
+    total = np.zeros(count)
+    np.add.at(total, mesh.own[mesh.tri[:, 0]] - first, size)
+    return total
+
+
+def test_reads_a_model_that_has_only_a_2d_area() -> None:
+    model, scene = load("r11_island")
+    (area,) = model.areas
+    assert not model.sections and not model.reaches and not scene.meshes
+    assert len(area.cells) == 4000 and area.stage.shape == (7, 4000) and area.velocity.shape == (7, 4000, 2)
+    wet = area.depth[-1] > 0.05
+    assert 0 < (~wet).sum() < 1000  # the island
+    assert area.velocity[-1, wet, 0].mean() > 0.3  # flows east
+    assert abs(area.velocity[-1, wet, 1].mean()) < 0.05  # and as much round one side as the other
+
+
+def test_cell_velocity_recovers_a_uniform_flow() -> None:
+    angle = np.linspace(0.0, 2.0 * np.pi, 6, endpoint=False) + 0.3
+    faces = np.column_stack([np.cos(angle), np.sin(angle), np.linspace(1.0, 3.0, 6)])
+    cells = np.column_stack([np.zeros(6, dtype=int), np.full(6, 7)])  # neighbour 7 is a perimeter placeholder
+    wanted = np.array([[1.2, -0.4], [0.0, 2.0]])
+    found = _cell_velocity(cells, faces, wanted @ faces[:, :2].T, 1)
+    np.testing.assert_allclose(found[:, 0], wanted, atol=1e-12)
+
+
+@pytest.mark.parametrize("name", ["r11_island", "c06_network"])
+def test_mesh_covers_every_cell(name: str) -> None:
+    model, scene = load(name)
+    (area,), (mesh,) = model.areas, scene.areas
+    with h5py.File(DATA / f"{name}.p01.hdf") as hdf:
+        wanted = hdf[f"Geometry/2D Flow Areas/{area.name}/Cells Surface Area"][: len(area.cells)]
+    np.testing.assert_allclose(
+        _plan_areas(mesh, len(area.cells)), wanted, rtol=5e-3
+    )  # sides along the perimeter may be bent
+    assert np.isfinite(mesh.points).all() and np.isfinite(mesh.normals()).all()
+    np.testing.assert_allclose(mesh.weight.sum(axis=1), 1.0)
+    assert ((mesh.cell == mesh.own[:, None]) & (mesh.weight > 0)).any(axis=1).mean() > 0.999
+
+
+def test_lookup_finds_the_cell_at_its_centre() -> None:
+    model, scene = load("r11_island")
+    found, centres = scene.lookup, model.areas[0].centres
+    assert found is not None
+    column, row = np.floor((centres - found.origin) / found.step).astype(int).T
+    assert (found.cell[row, column] == np.arange(len(centres))).mean() > 0.99
+
+
+def test_terrain_refines_the_ground_within_the_budget(tmp_path: Path) -> None:
+    rasterio = pytest.importorskip("rasterio")
+    model, scene = load("r11_island")
+    area = model.areas[0]
+    low = area.facepoints.min(axis=0) - 10.0
+    high = area.facepoints.max(axis=0) + 10.0
+    width, height = np.ceil(high - low).astype(int)
+    x = low[0] + np.arange(width) + 0.5
+    path = tmp_path / "plane.tif"
+    transform = rasterio.transform.from_origin(low[0], low[1] + height, 1.0, 1.0)
+    with rasterio.open(path, "w", driver="GTiff", width=width, height=height, count=1, dtype="float64",
+                       transform=transform) as data:  # fmt: skip
+        data.write(np.tile(0.01 * x, (height, 1)), 1)
+    fine = areas.build(area, 0, Terrain(path))
+    assert len(fine.points) > 2 * len(scene.areas[0].points)
+    np.testing.assert_allclose(fine.points[:, 2], 0.01 * fine.points[:, 0], atol=1e-6)
+    np.testing.assert_allclose(_plan_areas(fine, len(area.cells)), _plan_areas(scene.areas[0], len(area.cells)))
+    budget = 3 * len(scene.areas[0].points)
+    assert len(areas.build(area, 0, Terrain(path), budget).points) <= budget
+    with pytest.raises(ValueError, match="limit"):
+        areas.build(area, 0, None, 100)
+
+
+def test_lookup_of_cells_with_different_numbers_of_corners() -> None:
+    model, scene = load("c06_network")
+    found, centres = scene.lookup, model.areas[0].centres
+    assert found is not None
+    column, row = np.floor((centres - found.origin) / found.step).astype(int).T
+    assert (found.cell[row, column] == np.arange(len(centres))).mean() > 0.99
+
+
+def _read(path: Path) -> tuple[dict, dict[str, bytes]]:
+    with zipfile.ZipFile(path) as archive:
+        return json.loads(archive.read("manifest.json")), {n: archive.read(n) for n in archive.namelist()}
+
+
+@pytest.fixture(scope="module")
+def baked(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The island, compared with a copy whose water is half a metre higher."""
+    model, scene = load("r11_island")
+    other = copy.deepcopy(model)
+    other.name = "higher"
+    other.areas[0].stage += 0.5
+    return package.write(copy.deepcopy(model), scene, tmp_path_factory.mktemp("bake") / "r11.river", other)
+
+
+def test_package_holds_the_cell_results(baked: Path) -> None:
+    model, _ = load("r11_island")
+    area = model.areas[0]
+    manifest, files = _read(baked)
+    assert manifest["n_sections"] == 0 and manifest["lanes"]["count"] == 0 and manifest["meshes"] == []
+    assert manifest["cells"] == {"width": 4000, "rows": 1, "count": 4000}
+    values = np.frombuffer(files["cells_a.bin"], "<f4").reshape(7, 4000, 4)
+    z0 = manifest["origin"][2]
+    np.testing.assert_allclose(values[..., 0] + z0, area.stage, atol=1e-5)
+    np.testing.assert_allclose(values[..., 3], np.where(area.depth > package.FILM, area.depth, 0.0), atol=1e-5)
+    wet = area.depth > package.FILM
+    np.testing.assert_allclose(values[..., 1][wet], area.velocity[..., 0][wet], atol=1e-5)
+    np.testing.assert_allclose(values[..., 2][wet], -area.velocity[..., 1][wet], atol=1e-5)
+    change = np.frombuffer(files["cells_c.bin"], "<f4").reshape(7, 4000, 4)
+    np.testing.assert_allclose(change[..., 0], 0.5, atol=1e-5)
+    assert (change[..., 1] == 1.0).all() and manifest["compare"]["max_change"] == pytest.approx(0.5)
+
+
+def test_many_cells_wrap_onto_several_texture_rows(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    model, scene = load("r11_island")
+    monkeypatch.setattr(package, "CELL_WIDTH", 1500)
+    manifest, files = _read(package.write(copy.deepcopy(model), scene, tmp_path / "wrapped.river"))
+    assert manifest["cells"] == {"width": 1500, "rows": 3, "count": 4000}
+    values = np.frombuffer(files["cells_a.bin"], "<f4").reshape(7, 4500, 4)
+    np.testing.assert_allclose(values[:, :4000, 0] + manifest["origin"][2], model.areas[0].stage, atol=1e-5)
+
+
+def _godot(script: str, *args: str) -> subprocess.CompletedProcess[str]:
+    command = [str(GODOT), "--headless", "--path", str(VIEWER), "--script", f"res://tests/{script}", "--", *args]
+    return subprocess.run(command, capture_output=True, text=True, timeout=90, check=False)
+
+
+@pytest.mark.skipif(not GODOT.is_file(), reason="Godot not installed")
+def test_viewer_cell_values_equal_hec_ras(baked: Path) -> None:
+    model, _ = load("r11_island")
+    area = model.areas[0]
+    picks = [(0, 0), (1234, 3), (3999, 6)]
+    wanted = ";".join(f"c{cell},{model.results.time_s[t]:.3f}" for cell, t in picks)
+    run = _godot("probe_dump.gd", str(baked), wanted)
+    lines = [line for line in run.stdout.splitlines() if line.startswith("PROBE ")]
+    assert len(lines) == len(picks), run.stdout + run.stderr
+    for line, (cell, t) in zip(lines, picks, strict=True):
+        probe = json.loads(line[6:])
+        assert probe["stage"] == pytest.approx(area.stage[t, cell], abs=1e-4)
+        assert probe["velocity"] == pytest.approx(np.linalg.norm(area.velocity[t, cell]), abs=1e-4)
+        assert probe["change"] == pytest.approx(0.5, abs=1e-4)
+
+
+@pytest.mark.skipif(not GODOT.is_file(), reason="Godot not installed")
+def test_viewer_opens_the_cell_that_is_clicked(baked: Path, tmp_path: Path) -> None:
+    run = _godot("area_test.gd", str(baked))
+    assert run.returncode == 0 and "AREA ok" in run.stdout, run.stdout + run.stderr
+    coupled_model, scene = load("c06_network")
+    coupled = package.write(copy.deepcopy(coupled_model), scene, tmp_path / "c06.river")
+    run = _godot("area_test.gd", str(coupled))
+    assert run.returncode == 0 and "AREA ok" in run.stdout, run.stdout + run.stderr

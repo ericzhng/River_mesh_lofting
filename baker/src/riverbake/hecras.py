@@ -1,4 +1,4 @@
-"""Read the geometry and results, unsteady or steady, of a computed HEC-RAS 1D plan file (``*.pNN.hdf``)."""
+"""Read the geometry and results of a computed HEC-RAS plan file (``*.pNN.hdf``): 1D and 2D."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import h5py
 import numpy as np
 
 from .hdf import pieces, read, text
-from .model import Culvert, Gate, Junction, Model, Pier, Reach, Results, Section, Structure
+from .model import Area, Culvert, Gate, Junction, Model, Pier, Reach, Results, Section, Structure
 
 FOOT = 0.3048
 _SERIES = "Results/Unsteady/Output/Output Blocks/Base Output/Unsteady Time Series"
@@ -26,25 +26,33 @@ def read_plan(path: str | Path) -> Model:
 
     Raises:
         FileNotFoundError: If the file does not exist.
-        ValueError: If the file holds no 1D results.
+        ValueError: If the file holds no results.
     """
     path = Path(path)
     if not path.is_file():
         raise FileNotFoundError(f"Plan file not found: {path}")
     with h5py.File(path, "r") as hdf:
-        if "Geometry/Cross Sections/Attributes" not in hdf:
-            raise ValueError(f"{path.name}: no 1D cross-sections.")
-        steady = f"{_SERIES}/Cross Sections/Water Surface" not in hdf
-        if steady and f"{_STEADY}/Cross Sections/Water Surface" not in hdf:
-            raise ValueError(f"{path.name}: no results; compute the plan in HEC-RAS first.")
+        one_d = "Geometry/Cross Sections/Attributes" in hdf and len(hdf["Geometry/Cross Sections/Attributes"]) > 0
         units = "US" if "US" in text(hdf.attrs.get("Units System", b"SI")).upper() else "SI"
         scale = FOOT if units == "US" else 1.0
-        sections = _sections(hdf, scale)
         notes: list[str] = []
-        reaches, junctions = _network(hdf, sections, scale, notes)
-        structures = _structures(hdf, sections, reaches, scale, notes)
-        if "Geometry/2D Flow Areas" in hdf:
-            notes.append("2D flow areas are not shown.")
+        areas = _areas(hdf, scale, notes)
+        if not one_d and not areas:
+            raise ValueError(f"{path.name}: no cross-sections and no 2D results; compute the plan in HEC-RAS first.")
+        sections: list[Section] = []
+        reaches: list[Reach] = []
+        junctions: list[Junction] = []
+        structures: list[Structure] = []
+        if one_d:
+            steady = f"{_SERIES}/Cross Sections/Water Surface" not in hdf
+            if steady and f"{_STEADY}/Cross Sections/Water Surface" not in hdf:
+                raise ValueError(f"{path.name}: no results; compute the plan in HEC-RAS first.")
+            sections = _sections(hdf, scale)
+            reaches, junctions = _network(hdf, sections, scale, notes)
+            structures = _structures(hdf, sections, reaches, scale, notes)
+            results = _profiles(hdf, sections, scale) if steady else _results(hdf, sections, scale)
+        else:
+            results = _clock(hdf[_SERIES])
         return Model(
             name=path.name.split(".")[0],
             units=units,
@@ -53,9 +61,81 @@ def read_plan(path: str | Path) -> Model:
             reaches=reaches,
             junctions=junctions,
             structures=structures,
-            results=_profiles(hdf, sections, scale) if steady else _results(hdf, sections, scale),
+            results=results,
             notes=notes,
+            areas=areas,
         )
+
+
+def _clock(series: h5py.Group) -> Results:
+    """Output times of a model with no cross-sections."""
+    time_s = read(series, "Time").astype(float) * 86400.0  # HEC-RAS stores days
+    empty = np.zeros((len(time_s), 0))
+    return Results(time_s=time_s, start=text(read(series, "Time Date Stamp")[0]), stage=empty, flow=empty)
+
+
+def _areas(hdf: h5py.File, scale: float, notes: list[str]) -> list[Area]:
+    if "Geometry/2D Flow Areas/Attributes" not in hdf:
+        return []
+    areas = []
+    for row in read(hdf, "Geometry/2D Flow Areas/Attributes"):
+        name, count = text(row["Name"]), int(row["Cell Count"])
+        group = hdf[f"Geometry/2D Flow Areas/{name}"]
+        results = f"{_SERIES}/2D Flow Areas/{name}"
+        if f"{results}/Water Surface" not in hdf or f"{results}/Face Velocity" not in hdf:
+            notes.append(f"2D flow area {name} is not shown: the plan has no water levels and face velocities for it.")
+            continue
+        # Cells beyond the count are placeholders along the perimeter.
+        stage = read(hdf, f"{results}/Water Surface")[:, :count].astype(float) * scale
+        face_velocity = read(hdf, f"{results}/Face Velocity").astype(float) * scale
+        if not (np.isfinite(stage).all() and np.isfinite(face_velocity).all()):
+            raise ValueError("Results contain NaN or infinite values; the run probably failed.")
+        min_z = read(group, "Cells Minimum Elevation")[:count].astype(float) * scale
+        areas.append(
+            Area(
+                name=name,
+                perimeter=read(group, "Perimeter").astype(float) * scale,
+                facepoints=read(group, "FacePoints Coordinate").astype(float) * scale,
+                facepoint_z=read(group, "FacePoints Elevation").astype(float) * scale,
+                cells=read(group, "Cells FacePoint Indexes")[:count].astype(int),
+                centres=read(group, "Cells Center Coordinate")[:count].astype(float) * scale,
+                min_z=np.where(np.isfinite(min_z), min_z, np.nanmin(min_z)),
+                manning_n=read(group, "Cells Center Manning's n")[:count].astype(float),
+                stage=stage,
+                velocity=_cell_velocity(
+                    read(group, "Faces Cell Indexes").astype(int),
+                    read(group, "Faces NormalUnitVector and Length").astype(float),
+                    face_velocity,
+                    count,
+                ),
+            )
+        )
+    return areas
+
+
+def _cell_velocity(cells: np.ndarray, faces: np.ndarray, normal_velocity: np.ndarray, count: int) -> np.ndarray:
+    """One velocity vector per cell from the velocity normal to each of its faces.
+
+    The vector is the least squares fit, weighted by face length.
+
+    Args:
+        cells: (f, 2) the cells on both sides of each face.
+        faces: (f, 3) unit normal and length of each face.
+        normal_velocity: (t, f) velocity along the normal.
+        count: Number of computational cells.
+
+    Returns:
+        (t, count, 2) velocity.
+    """
+    normal, length = faces[:, :2], faces[:, 2]
+    matrix = np.zeros((count, 2, 2))
+    total = np.zeros((count, len(normal_velocity), 2))
+    for side in (0, 1):
+        inside = (cells[:, side] >= 0) & (cells[:, side] < count)
+        cell, n, weight = cells[inside, side], normal[inside], length[inside]
+        np.add.at(matrix, cell, weight[:, None, None] * n[:, :, None] * n[:, None, :])
+        np.add.at(total, cell, (normal_velocity[:, inside].T * weight[:, None])[:, :, None] * n[:, None, :])
+    return np.asarray(np.einsum("cij,ctj->tci", np.linalg.pinv(matrix), total))
 
 
 def _sections(hdf: h5py.File, scale: float) -> list[Section]:

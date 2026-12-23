@@ -1,7 +1,7 @@
 extends Node3D
 ## River Viewer. Usage: viewer -- [model.river] [--shot out.png] [--time s] [--mode bird|fly|walk]
 ## [--cam x,y,z,heading,pitch] [--look x,z,distance,heading,pitch] [--color 0..4] [--probe n]
-## [--overlay] [--exaggeration k] [--ground 0] [--tracers 0] [--frames n] [--bench n]
+## [--cell n]## [--overlay] [--exaggeration k] [--ground 0] [--tracers 0] [--frames n] [--bench n]
 
 var package: RiverPackage
 var playback := Playback.new()
@@ -117,6 +117,8 @@ func _apply_options() -> void:
 		rig.place(Vector3(v[0], v[1], v[2]), v[3], v[4])
 	if _options.has("probe"):
 		hud.probe.open(int(_options["probe"]))
+	if _options.has("cell"):
+		hud.probe.open_cell(int(_options["cell"]))
 	if _options.has("overlay"):
 		builder.set_overlay(true)
 	if _options.get("ground", "1") == "0" and builder.ground_node != null:
@@ -154,7 +156,7 @@ func _set_color_mode(mode: int) -> void:
 	# The change mode needs a package baked with a second plan.
 	var modes := Hud.COLOR_MODES.size() - (1 if package.comparison.is_empty() else 0)
 	_color_mode = posmod(mode, modes)
-	builder.water_material.set_shader_parameter("color_mode", _color_mode)
+	builder.set_color_mode(_color_mode)
 
 
 func _set_exaggeration(value: float) -> void:
@@ -212,11 +214,22 @@ func _unhandled_input(event: InputEvent) -> void:
 func _on_clicked(at: Vector2) -> void:
 	if package == null:
 		return
-	var found := pick(at)
+	# A cross-section line under the mouse wins, then a 2D cell, then the nearest cross-section.
+	var found := _pick_line(at)
+	var cell := -1 if found >= 0 else _pick_cell(at)
+	if found < 0 and cell < 0:
+		found = pick(at)
 	if found >= 0:
 		hud.probe.open(found)
+	elif cell >= 0:
+		hud.probe.open_cell(cell)
 	else:
 		hud.probe.close()
+
+
+func _pick_cell(mouse: Vector2) -> int:
+	var hit: Variant = rig.point_under(mouse)
+	return -1 if hit == null else package.cell_at(hit.x, hit.z)
 
 
 func _key(code: Key) -> void:
@@ -247,8 +260,8 @@ func _key(code: Key) -> void:
 				_quit.popup_centered()
 
 
-## Section under the mouse: the nearest section line on screen, else nearest to the ground hit.
-func pick(mouse: Vector2) -> int:
+## The cross-section whose line passes under the mouse, or -1.
+func _pick_line(mouse: Vector2) -> int:
 	var camera := rig.camera
 	var scale_ := Vector3(1.0, rig.exaggeration, 1.0)
 	var best := -1
@@ -266,13 +279,20 @@ func pick(mouse: Vector2) -> int:
 			if on_line.distance_to(mouse) < best_distance:
 				best_distance = on_line.distance_to(mouse)
 				best = i
+	return best
+
+
+## Section under the mouse: the nearest section line on screen, else nearest to the ground hit.
+func pick(mouse: Vector2) -> int:
+	var best := _pick_line(mouse)
 	if best >= 0:
 		return best
+	var sections: Array = package.manifest["sections"]
 	var hit: Variant = rig.point_under(mouse)
-	if hit == null:
+	if hit == null or sections.is_empty():
 		return -1
 	var at := Vector2(hit.x, hit.z)
-	best_distance = INF
+	var best_distance := INF
 	for i in sections.size():
 		var points: Array = sections[i]["points"]
 		var from := Vector2(points[0][0], points[0][2])

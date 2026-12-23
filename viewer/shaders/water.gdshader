@@ -2,12 +2,14 @@ shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_disabled;
 
 #include "res://shaders/results.gdshaderinc"
+#include "res://shaders/cells.gdshaderinc"
 #include "res://shaders/noise.gdshaderinc"
 #include "res://shaders/ramp.gdshaderinc"
 
 uniform int color_mode = 0; // 0 realistic, 1 depth, 2 velocity, 3 water surface, 4 change from a second plan
 uniform sampler2D results_c : filter_nearest, repeat_disable; // change, valid, other stage
 uniform float max_change = 1.0;
+uniform bool cells = false; // a 2D flow area: values come from cells, not cross-sections
 uniform float flow_time;
 uniform float max_depth = 3.0;
 uniform float max_velocity = 2.0;
@@ -25,18 +27,51 @@ varying float v_outside; // > 0 outside the extent HEC-RAS allows to be wet
 varying vec2 v_flow;
 varying vec3 v_world;
 
+// For a 2D cell mesh CUSTOM0 and CUSTOM1 name four cells and their weights, CUSTOM2.x the cell the
+// triangle belongs to.
 void vertex() {
-	vec4 a = blend_sections(results_a, CUSTOM0, CUSTOM1);
-	vec4 b = blend_sections(results_b, CUSTOM0, CUSTOM1);
-	v_depth = a.x - VERTEX.y; // the mesh stores bed elevation
-	v_stage = a.x;
-	v_phi = a.w;
-	v_n = CUSTOM2.y;
-	v_froude = b.z;
-	v_change = color_mode == 4 ? blend_sections(results_c, CUSTOM0, CUSTOM1).xy : vec2(0.0);
-	v_outside = max(b.x - CUSTOM2.x, CUSTOM2.x - b.y);
-	v_flow = CUSTOM2.zw * sign(a.y);
-	VERTEX.y = a.x;
+	if (cells) {
+		vec4 total = vec4(0.0);
+		vec3 change = vec3(0.0); // change, valid, weight
+		float share = 0.0;
+		for (int i = 0; i < 4; i++) {
+			if (CUSTOM1[i] <= 0.0) {
+				continue;
+			}
+			int cell = int(CUSTOM0[i] + 0.5);
+			vec4 a = fetch_cell(cells_a, cell);
+			if (a.w > FILM) { // dry neighbours would drag the level onto their ground
+				total += CUSTOM1[i] * a;
+				if (color_mode == 4) {
+					change += CUSTOM1[i] * vec3(fetch_cell(cells_c, cell).xy, 0.0);
+				}
+				share += CUSTOM1[i];
+			}
+		}
+		float stage = share > 0.0 ? total.x / share : VERTEX.y;
+		v_depth = stage - VERTEX.y;
+		v_stage = stage;
+		v_flow = share > 0.0 ? total.yz / share : vec2(0.0);
+		v_change = share > 0.0 ? change.xy / share : vec2(0.0);
+		v_phi = 0.0;
+		v_n = CUSTOM2.y;
+		v_froude = length(v_flow) / sqrt(9.81 * max(v_depth, 0.05));
+		// HEC-RAS decides cell by cell what is wet, so water cannot show behind a bank.
+		v_outside = fetch_cell(cells_a, int(CUSTOM2.x + 0.5)).w > FILM ? -1.0 : 1.0;
+		VERTEX.y = stage;
+	} else {
+		vec4 a = blend_sections(results_a, CUSTOM0, CUSTOM1);
+		vec4 b = blend_sections(results_b, CUSTOM0, CUSTOM1);
+		v_depth = a.x - VERTEX.y; // the mesh stores bed elevation
+		v_stage = a.x;
+		v_phi = a.w;
+		v_n = CUSTOM2.y;
+		v_froude = b.z;
+		v_change = color_mode == 4 ? blend_sections(results_c, CUSTOM0, CUSTOM1).xy : vec2(0.0);
+		v_outside = max(b.x - CUSTOM2.x, CUSTOM2.x - b.y);
+		v_flow = CUSTOM2.zw * sign(a.y);
+		VERTEX.y = a.x;
+	}
 	NORMAL = vec3(0.0, 1.0, 0.0);
 	v_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
@@ -75,8 +110,8 @@ void fragment() {
 	if (v_depth <= 0.001 || v_outside > 0.02) {
 		discard;
 	}
-	float speed = abs(v_phi) * pow(v_depth, 2.0 / 3.0) / max(v_n, 0.005);
-	vec2 velocity = normalize(v_flow + vec2(1e-6)) * speed;
+	float speed = cells ? length(v_flow) : abs(v_phi) * pow(v_depth, 2.0 / 3.0) / max(v_n, 0.005);
+	vec2 velocity = cells ? v_flow : normalize(v_flow + vec2(1e-6)) * speed;
 
 	float e = 0.15;
 	float h = ripples(v_world.xz, velocity);

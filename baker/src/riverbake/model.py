@@ -1,4 +1,4 @@
-"""Plain data describing a 1D river network and its results. All lengths are metres, all flows m³/s."""
+"""Plain data describing a river model (1D and 2D) and its results. All lengths are metres, all flows m³/s."""
 
 from __future__ import annotations
 
@@ -138,8 +138,29 @@ class Results:
 
 
 @dataclass
+class Area:
+    """A 2D flow area with its results. ``c`` computational cells, ``f`` face points, ``t`` output times."""
+
+    name: str
+    perimeter: np.ndarray  # (p, 2) map coordinates
+    facepoints: np.ndarray  # (f, 2) map coordinates of the cell corners
+    facepoint_z: np.ndarray  # (f,) ground elevation there [m]
+    cells: np.ndarray  # (c, k) face point indices around each cell, padded with -1
+    centres: np.ndarray  # (c, 2)
+    min_z: np.ndarray  # (c,) lowest ground in each cell [m]
+    manning_n: np.ndarray  # (c,)
+    stage: np.ndarray  # (t, c) water surface [m]; a dry cell has its lowest ground
+    velocity: np.ndarray  # (t, c, 2) east and north [m/s]
+
+    @property
+    def depth(self) -> np.ndarray:
+        """(t, c) water depth above the lowest ground of each cell [m]."""
+        return np.asarray(np.maximum(self.stage - self.min_z, 0.0))
+
+
+@dataclass
 class Model:
-    """A whole HEC-RAS 1D model with its results."""
+    """A whole HEC-RAS model with its results."""
 
     name: str
     units: str  # "SI" or "US": units of the source files; values here are always metric
@@ -150,3 +171,4 @@ class Model:
     structures: list[Structure]
     results: Results
     notes: list[str] = field(default_factory=list)  # things the user should know about
+    areas: list[Area] = field(default_factory=list)

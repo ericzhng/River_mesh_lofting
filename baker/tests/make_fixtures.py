@@ -22,6 +22,7 @@ CASES = {
     "u11_culvert": f"{TRUTH}/fd1d_preissmann/u11_culvert/model/u11_culvert.p01.hdf",
     "u12_bridge": f"{TRUTH}/fd1d_preissmann/u12_bridge/model/u12_bridge.p01.hdf",
     "s06_steady": f"{TRUTH}/steady1d_standard_step/s06_junction/model/s06_junction.p01.hdf",
+    "r11_island": f"{TRUTH}/fv2d_semi_implicit/r11_island/model/r11_island.p01.hdf",
 }
 # Written by demo/confluence/make_demo.py in this repository: a meandering confluence with floodplains.
 DEMO = Path(__file__).resolve().parents[2] / "demo/confluence/model/confluence.p01.hdf"
@@ -79,12 +80,39 @@ KEEP = (
 )
 
 
+AREAS = "Geometry/2D Flow Areas"
+AREA_GEOMETRY = (
+    "Perimeter",
+    "FacePoints Coordinate",
+    "FacePoints Elevation",
+    "Cells FacePoint Indexes",
+    "Cells Center Coordinate",
+    "Cells Minimum Elevation",
+    "Cells Center Manning's n",
+    "Cells Surface Area",
+    "Faces Cell Indexes",
+    "Faces NormalUnitVector and Length",
+)
+
+
+def area_paths(source: h5py.File) -> list[str]:
+    """Datasets of every 2D flow area in a plan file."""
+    if f"{AREAS}/Attributes" not in source:
+        return []
+    paths = [f"{AREAS}/Attributes"]
+    for row in source[f"{AREAS}/Attributes"][()]:
+        name = row["Name"].decode().strip()
+        paths += [f"{AREAS}/{name}/{dataset}" for dataset in AREA_GEOMETRY]
+        paths += [f"{SERIES}/2D Flow Areas/{name}/{dataset}" for dataset in ("Water Surface", "Face Velocity")]
+    return paths
+
+
 def trim(source: Path, target: Path) -> None:
     """Copy the datasets the reader and the tests use."""
     with h5py.File(source, "r") as src, h5py.File(target, "w") as dst:
         for key, value in src.attrs.items():
             dst.attrs[key] = value
-        for path in KEEP:
+        for path in KEEP + area_paths(src):
             if path not in src:
                 continue
             data = src[path]

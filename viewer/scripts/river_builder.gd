@@ -6,8 +6,10 @@ const TRACERS := 12000
 
 var package: RiverPackage
 var water_material := ShaderMaterial.new()
+var area_material := ShaderMaterial.new()  # the same water, fed by 2D cells
 var tracer_process := ShaderMaterial.new()
-var tracers: GPUParticles3D
+var cell_tracer_process := ShaderMaterial.new()
+var tracers := Node3D.new()
 var overlay := Node3D.new()
 var ground_node: MeshInstance3D
 var bodies := Node3D.new()  # unscaled collision shapes for walking
@@ -19,16 +21,24 @@ var _gates: Array[Dictionary] = []  # moving leaves: node, sign, opening series
 func build(river: RiverPackage) -> void:
 	package = river
 	var bounds := _bounds()
-	water_material.shader = preload("res://shaders/water.gdshader")
-	water_material.render_priority = 1
-	_set_results(water_material)
-	if not river.comparison.is_empty():
-		water_material.set_shader_parameter("results_c", river.texture_c)
-		water_material.set_shader_parameter("max_change", float(river.comparison["max_change"]))
-	for key in ["depth", "velocity"]:
-		water_material.set_shader_parameter("max_" + key, float(river.manifest["max"][key]))
-	for key in ["stage_low", "stage_high"]:
-		water_material.set_shader_parameter(key, float(river.manifest["max"][key]))
+	for material: ShaderMaterial in [water_material, area_material]:
+		material.shader = preload("res://shaders/water.gdshader")
+		material.render_priority = 1
+		for key in ["depth", "velocity"]:
+			material.set_shader_parameter("max_" + key, float(river.manifest["max"][key]))
+		for key in ["stage_low", "stage_high"]:
+			material.set_shader_parameter(key, float(river.manifest["max"][key]))
+		if not river.comparison.is_empty():
+			material.set_shader_parameter("max_change", float(river.comparison["max_change"]))
+	if river.n_sections > 0:
+		_set_results(water_material)
+		if not river.comparison.is_empty():
+			water_material.set_shader_parameter("results_c", river.texture_c)
+	if not river.areas.is_empty():
+		area_material.set_shader_parameter("cells", true)
+		_set_cells(area_material)
+		if not river.comparison.is_empty():
+			area_material.set_shader_parameter("cells_c", river.cells_texture_c)
 
 	var bed_shader: Shader = preload("res://shaders/bed.gdshader")
 	for mesh_name: String in river.meshes:
@@ -38,7 +48,7 @@ func build(river: RiverPackage) -> void:
 		if river.mesh_kinds[mesh_name] == "junction":
 			_patch_materials.append(material)
 		_instance(mesh, material)
-		var water := _instance(mesh, water_material)
+		var water := _instance(mesh, area_material if river.mesh_kinds[mesh_name] == "area" else water_material)
 		water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		water.custom_aabb = bounds
 		_add_body(mesh)
@@ -50,18 +60,29 @@ func build(river: RiverPackage) -> void:
 	_build_structures()
 	_build_overlay()
 	add_child(overlay)
-	_build_tracers(bounds)
+	add_child(tracers)
+	if river.lane_count > 0:
+		_build_tracers(bounds)
+	if not river.areas.is_empty():
+		_build_cell_tracers(bounds)
 	set_overlay(false)
 
 
 func update(playback: Playback, delta: float) -> void:
 	var frame := package.frame_of(playback.time)
 	_move_gates(frame)
-	water_material.set_shader_parameter("frame", frame)
-	water_material.set_shader_parameter("flow_time", playback.flow_time)
-	tracer_process.set_shader_parameter("frame", frame)
-	tracer_process.set_shader_parameter("step_seconds",
-			delta * playback.flow_speed if playback.playing else 0.0)
+	for material: ShaderMaterial in [water_material, area_material]:
+		material.set_shader_parameter("frame", frame)
+		material.set_shader_parameter("flow_time", playback.flow_time)
+	for material: ShaderMaterial in [tracer_process, cell_tracer_process]:
+		material.set_shader_parameter("frame", frame)
+		material.set_shader_parameter("step_seconds",
+				delta * playback.flow_speed if playback.playing else 0.0)
+
+
+func set_color_mode(mode: int) -> void:
+	water_material.set_shader_parameter("color_mode", mode)
+	area_material.set_shader_parameter("color_mode", mode)
 
 
 func set_overlay(shown: bool) -> void:
@@ -73,6 +94,11 @@ func set_overlay(shown: bool) -> void:
 func _set_results(material: ShaderMaterial) -> void:
 	material.set_shader_parameter("results_a", package.texture_a)
 	material.set_shader_parameter("results_b", package.texture_b)
+
+
+func _set_cells(material: ShaderMaterial) -> void:
+	material.set_shader_parameter("cells_a", package.cells_texture_a)
+	material.set_shader_parameter("cell_rows", package.cell_rows)
 
 
 func _bounds() -> AABB:
@@ -135,6 +161,8 @@ func _build_overlay() -> void:
 	var material := StandardMaterial3D.new()
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	material.albedo_color = Color(1.0, 0.85, 0.2)
+	if package.n_sections == 0 and package.cell_edges.is_empty():
+		return
 	lines.surface_begin(Mesh.PRIMITIVE_LINES, material)
 	for section: Dictionary in package.manifest["sections"]:
 		var points: Array = section["points"]
@@ -152,6 +180,9 @@ func _build_overlay() -> void:
 		label.outline_size = 8
 		label.visibility_range_end = 600.0
 		overlay.add_child(label)
+	for mesh_name: String in package.cell_edges:
+		for point: Vector3 in package.cell_edges[mesh_name]:
+			lines.surface_add_vertex(point + Vector3(0.0, 0.08, 0.0))
 	lines.surface_end()
 	var node := MeshInstance3D.new()
 	node.mesh = lines
@@ -170,6 +201,26 @@ func _build_tracers(bounds: AABB) -> void:
 	var total := 0.0
 	for length in lengths:
 		total += length
+	_emit(tracer_process, clampi(int(total / 2.0), 500, TRACERS), bounds)
+
+
+func _build_cell_tracers(bounds: AABB) -> void:
+	cell_tracer_process.shader = preload("res://shaders/tracer_cells.gdshader")
+	_set_cells(cell_tracer_process)
+	var found: Dictionary = package.manifest["lookup"]
+	var values := {
+		"cells_centre": package.centre_texture,
+		"lookup": package.lookup_texture,
+		"lookup_origin": Vector2(found["origin"][0], found["origin"][1]),
+		"lookup_step": float(found["step"]),
+		"cell_count": package.n_cells,
+	}
+	for key: String in values:
+		cell_tracer_process.set_shader_parameter(key, values[key])
+	_emit(cell_tracer_process, clampi(package.n_cells * 3, 500, TRACERS), bounds)
+
+
+func _emit(process: ShaderMaterial, amount: int, bounds: AABB) -> void:
 	var quad := QuadMesh.new()
 	var draw := ShaderMaterial.new()
 	draw.shader = preload("res://shaders/tracer_draw.gdshader")
@@ -177,14 +228,14 @@ func _build_tracers(bounds: AABB) -> void:
 	draw.set_shader_parameter("size", 0.12)
 	quad.material = draw
 
-	tracers = GPUParticles3D.new()
-	tracers.amount = clampi(int(total / 2.0), 500, TRACERS)
-	tracers.fixed_fps = 0  # one step per frame, as the step length assumes
-	tracers.lifetime = 3600.0
-	tracers.explosiveness = 1.0
-	tracers.local_coords = true
-	tracers.process_material = tracer_process
-	tracers.draw_pass_1 = quad
-	tracers.visibility_aabb = bounds
-	tracers.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(tracers)
+	var particles := GPUParticles3D.new()
+	particles.amount = amount
+	particles.fixed_fps = 0  # one step per frame, as the step length assumes
+	particles.lifetime = 3600.0
+	particles.explosiveness = 1.0
+	particles.local_coords = true
+	particles.process_material = process
+	particles.draw_pass_1 = quad
+	particles.visibility_aabb = bounds
+	particles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	tracers.add_child(particles)
