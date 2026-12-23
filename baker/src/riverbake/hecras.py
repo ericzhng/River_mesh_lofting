@@ -329,6 +329,16 @@ def _records(group: h5py.Group, path: str, structure: int) -> list[np.void]:
     return [row for row in read(group, path) if row["Structure ID"] == structure]
 
 
+def _groups(group: h5py.Group, path: str, structure: int) -> list[tuple[int, np.void]]:
+    """Gate or culvert groups of one structure, each with its row number.
+
+    Openings and barrels name their group by that number, which counts across all structures.
+    """
+    if path not in group:
+        return []
+    return [(i, row) for i, row in enumerate(read(group, path)) if row["Structure ID"] == structure]
+
+
 def _piers(group: h5py.Group, structure: int, scale: float) -> list[Pier]:
     rows = _records(group, "Pier Attributes", structure)
     if not rows:
@@ -344,7 +354,7 @@ def _piers(group: h5py.Group, structure: int, scale: float) -> list[Pier]:
 def _culverts(group: h5py.Group, structure: int, scale: float) -> list[Culvert]:
     barrels = _records(group, "Culvert Groups/Barrels/Attributes", structure)
     culverts = []
-    for k, row in enumerate(_records(group, "Culvert Groups/Attributes", structure)):
+    for k, row in _groups(group, "Culvert Groups/Attributes", structure):
         stations = [
             (float(b["US Station"]) * scale, float(b["DS Station"]) * scale)
             for b in barrels
@@ -370,7 +380,7 @@ def _gates(hdf: h5py.File, structure: int, label: str, scale: float) -> list[Gat
     group = hdf["Geometry/Structures"]
     openings = _records(group, "Gate Groups/Openings/Attributes", structure)
     gates = []
-    for k, row in enumerate(_records(group, "Gate Groups/Attributes", structure)):
+    for k, row in _groups(group, "Gate Groups/Attributes", structure):
         name = text(row["Name"])
         series = f"{_SERIES}/Inline Structures/{label}/Gate Groups/{name}"
         opening = np.zeros(1)
