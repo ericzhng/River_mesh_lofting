@@ -57,10 +57,10 @@ class Baked:
         with zipfile.ZipFile(path) as archive:
             self.manifest = json.loads(archive.read("manifest.json"))
 
-    def array(self, name: str, columns: int) -> np.ndarray:
-        """One float array of the package as ``(rows, columns)``."""
+    def array(self, name: str, columns: int, kind: str = "<f4") -> np.ndarray:
+        """One array of the package as ``(rows, columns)``."""
         with zipfile.ZipFile(self.path) as archive:
-            return np.frombuffer(archive.read(f"{name}.bin"), "<f4").reshape(-1, columns)
+            return np.frombuffer(archive.read(f"{name}.bin"), kind).reshape(-1, columns)
 
     def time_at(self, part: float) -> float:
         """Output time [s] a fraction of the way through the run."""
@@ -71,7 +71,8 @@ class Baked:
         """Output time [s] with the most water: highest levels at sections, else the most 2D depth."""
         times = self.manifest["time_s"]
         sections = self.manifest["n_sections"]
-        wet = self.array("results_a", 4)[:, 0] if sections else self.array("cells_a", 4)[:, 3]
+        # The 16-bit depths need no scaling to find their largest sum.
+        wet = self.array("results_a", 4)[:, 0] if sections else self.array("cells_a", 4, "<u2")[:, 3]
         return float(times[int(np.argmax(wet.reshape(len(times), -1).sum(axis=1)))])
 
     def junction(self) -> np.ndarray:
