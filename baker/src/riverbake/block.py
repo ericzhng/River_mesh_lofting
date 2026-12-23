@@ -91,7 +91,7 @@ def rim(points: np.ndarray, tri: np.ndarray, channel: shapely.Geometry) -> np.nd
     edges = points[sides[count == 1]]
     shapely.prepare(channel)
     outer = ~shapely.dwithin(channel, shapely.points(edges[..., :2].mean(axis=1)), ON_EDGE)
-    return edges[outer]
+    return np.asarray(edges[outer])
 
 
 def walls(edges: np.ndarray, base: float) -> np.ndarray:

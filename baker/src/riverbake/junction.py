@@ -156,7 +156,7 @@ def _covering(strip: Strip, points: np.ndarray, tree: cKDTree) -> tuple[np.ndarr
 
 
 def _keys(points: np.ndarray) -> list[tuple[int, int]]:
-    return [tuple(p) for p in np.round(points / KEY).astype(np.int64).tolist()]  # type: ignore[misc]
+    return [tuple(p) for p in np.round(points / KEY).astype(np.int64).tolist()]
 
 
 def patch(model: Model, strips: list[Strip], shared: list[Strip], row_step: float) -> Mesh:

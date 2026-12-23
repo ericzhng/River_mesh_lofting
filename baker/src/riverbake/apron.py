@@ -228,7 +228,7 @@ def _bank_height(area: shapely.Geometry, vertices: np.ndarray, edge: np.ndarray)
     """Elevation of the channel rim at each edge point."""
     rim = vertices[_rim_vertices(area, vertices)]
     _, nearest = cKDTree(rim[:, :2]).query(edge)
-    return rim[nearest, 2]
+    return np.asarray(rim[nearest, 2])
 
 
 def _follow(

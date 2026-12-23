@@ -47,7 +47,7 @@ class Strip:
 
         def blend(value: np.ndarray) -> np.ndarray:
             f = t.reshape((-1,) + (1,) * (value.ndim - 1))
-            return (1.0 - f) * value[low] + f * value[high]
+            return np.asarray((1.0 - f) * value[low] + f * value[high])
 
         # Neighbouring rows may name different sections, so keep both pairs with their shares.
         f = t[:, None, None]
@@ -243,7 +243,7 @@ def folded(strip: Strip) -> bool:
     a, b, c, d = p[:-1, :-1], p[:-1, 1:], p[1:, :-1], p[1:, 1:]
 
     def area(u: np.ndarray, v: np.ndarray) -> np.ndarray:
-        return u[..., 0] * v[..., 1] - u[..., 1] * v[..., 0]
+        return np.asarray(u[..., 0] * v[..., 1] - u[..., 1] * v[..., 0])
 
     # Rows run downstream and columns run to the right, so both triangles of a sound cell have negative area.
     return bool(np.any(area(c - a, b - a) > 1e-3) or np.any(area(b - d, c - d) > 1e-3))
