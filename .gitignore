@@ -18,6 +18,10 @@ dist/
 *.hdf
 *.dss
 
+# Local agent settings
+CLAUDE.local.md
+.claude/settings.local.json
+
 # Python environments
 .venv/
 
