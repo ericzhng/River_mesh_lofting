@@ -39,6 +39,7 @@ def test_arrays_have_the_sizes_the_viewer_expects(baked: Path) -> None:
             assert size[f"{name}/{extra}.bin"] == count * 16
     lanes = manifest["lanes"]
     assert size["lanes_position.bin"] == lanes["count"] * lanes["samples"] * 16
+    assert lanes["across"] > 0 and lanes["count"] % lanes["across"] == 0  # the same lanes in every route
 
 
 def test_viewer_coordinates_and_results(baked: Path) -> None:

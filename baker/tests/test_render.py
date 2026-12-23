@@ -212,3 +212,21 @@ def test_water_mirrors_a_bridge_above_low_quality(tmp_path: Path) -> None:
     # Open water mirrors the sky at both levels.
     ahead = (slice(300, 340), slice(290, 350))
     np.testing.assert_allclose(sky[ahead].mean(axis=(0, 1)), scenery[ahead].mean(axis=(0, 1)), atol=5.0)
+
+
+@needs_window
+# Arrows along the tracer lanes of a channel, and on a lattice over 2D cells: two shaders.
+@pytest.mark.parametrize("name,look", [("u06_junction", "0,0,120,0,-89"), ("r11_island", "0,0,300,0,-89")])
+def test_flow_arrows_are_drawn_on_the_water(name: str, look: str, tmp_path: Path) -> None:
+    model, scene = load(name)
+    baked = package.write(copy.deepcopy(model), scene, tmp_path / f"{name}.river")
+    white = {}
+    for kind in ("arrows", "0"):
+        shot = tmp_path / f"{kind}.png"
+        output = _run(str(baked), "--shot", str(shot), "--frames", "20", "--size", "640x360", "--hud", "0",
+                      "--color", "1", "--tracers", kind, "--look", look,
+                      "--time", str(model.results.time_s[len(model.results.time_s) // 2]))  # fmt: skip
+        assert shot.is_file(), output
+        assert not [line for line in output.splitlines() if "ERROR" in line], output
+        white[kind] = int((_picture(shot).min(axis=-1) > 235).sum())
+    assert white["arrows"] > 100 and white["0"] < 10, white

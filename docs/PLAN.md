@@ -113,6 +113,8 @@ JSON manifest plus float32, int32 and uint16 arrays; its format number is 3.
   that row on request, so no shader knows about it.
 - `long_profile.gd` follows the river from a reach through junctions, preferring the same river, and
   draws from the values the viewer already holds.
+- Flow arrows are the tracer particle shaders told to stand still, at fixed places along five lanes
+  of each route or on a lattice over 2D cells; `arrow_draw.gdshader` leaves arrows out by distance.
 
 ## Verification
 

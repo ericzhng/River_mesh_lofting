@@ -1,7 +1,7 @@
 extends Node3D
 ## River Viewer. Usage: viewer -- [model.river] [--shot out.png] [--time s] [--mode bird|fly|walk]
 ## [--cam x,y,z,heading,pitch] [--look x,z,distance,heading,pitch] [--color 0..4] [--probe n]
-## [--cell n] [--overlay] [--maximum] [--long-profile] [--exaggeration k] [--ground 0] [--tracers 0] [--frames n] [--bench n]
+## [--cell n] [--overlay] [--maximum] [--long-profile] [--exaggeration k] [--ground 0] [--tracers 0|arrows] [--frames n] [--bench n]
 ## [--size WxH] [--quality low|medium|high] [--sun heading,height] [--hud 0]
 ## [--water clear|natural|silty|muddy] [--limit top-of-colour-scale]
 
@@ -202,8 +202,9 @@ func _apply_options() -> void:
 		builder.set_overlay(true)
 	if _options.get("ground", "1") == "0" and builder.ground_node != null:
 		builder.ground_node.visible = false
-	if _options.get("tracers", "1") == "0":
-		builder.tracers_on = false
+	match str(_options.get("tracers", "1")):
+		"0": builder.tracer_kind = RiverBuilder.NO_TRACERS
+		"arrows": builder.tracer_kind = RiverBuilder.ARROWS_SHOWN
 	if _options.get("hud", "1") == "0":
 		hud.visible = false
 
@@ -297,6 +298,7 @@ func _process(delta: float) -> void:
 	playback.advance(step)
 	builder.update(playback, step)
 	scenery.focus(rig.viewing_distance())
+	builder.set_view_distance(rig.viewing_distance())
 	hud.update(rig, _color_mode)
 	_frame += 1
 	if _options.has("at") and _frame == 30:
@@ -442,7 +444,7 @@ func _key(code: Key) -> void:
 		KEY_APOSTROPHE: _turn_sun(0.0 if Input.is_key_pressed(KEY_SHIFT) else 15.0,
 				5.0 if Input.is_key_pressed(KEY_SHIFT) else 0.0)
 		KEY_X: builder.set_overlay(not builder.overlay.visible)
-		KEY_T: builder.tracers_on = not builder.tracers_on
+		KEY_T: builder.tracer_kind = (builder.tracer_kind + 1) % 3  # streaks, arrows, none
 		KEY_P: _set_maximum(not package.maximum)
 		KEY_F: hud.show_profile(not hud.profile.visible)
 		KEY_G:

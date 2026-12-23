@@ -3,6 +3,9 @@ extends Node3D
 ## Builds the 3D scene of one package. Its Y scale is the vertical exaggeration.
 
 const TRACERS := 12000
+const ARROWS := 20000  # places for flow arrows at most
+const FINEST := 4.0  # between flow arrows [m], closer only than that where there is room
+enum { NO_TRACERS, STREAKS, ARROWS_SHOWN }
 const MAX_FOAMS := 8  # weirs and gates with foam, as many as the water shader takes
 
 var package: RiverPackage
@@ -20,7 +23,9 @@ var _land_materials: Array[ShaderMaterial] = []  # beds and ground
 var _face_material := ShaderMaterial.new()  # faces of water where the land is cut
 var _gates: Array[Dictionary] = []  # moving leaves: node, sign, opening series
 var _foams: Array = []  # of weirs and gates: what sizes the foam below them
-var tracers_on := true  # as the user chose; none show at the maximum, where nothing flows
+var tracer_kind := STREAKS  # as the user chose; none show at the maximum, where nothing flows
+var arrows := Node3D.new()
+var arrow_processes: Array[ShaderMaterial] = []
 
 
 func build(river: RiverPackage) -> void:
@@ -74,6 +79,7 @@ func build(river: RiverPackage) -> void:
 	_build_overlay()
 	add_child(overlay)
 	add_child(tracers)
+	add_child(arrows)
 	if river.lane_count > 0:
 		_build_tracers(bounds)
 	if not river.areas.is_empty():
@@ -97,7 +103,8 @@ func _build_water_faces() -> void:
 
 func update(playback: Playback, delta: float) -> void:
 	var frame := package.frame_of(playback.time)
-	tracers.visible = tracers_on and not package.maximum
+	tracers.visible = tracer_kind == STREAKS and not package.maximum
+	arrows.visible = tracer_kind == ARROWS_SHOWN and not package.maximum
 	_move_gates(frame)
 	_set_foam(frame)
 	for material: ShaderMaterial in [water_material, area_material]:
@@ -106,10 +113,19 @@ func update(playback: Playback, delta: float) -> void:
 	_face_material.set_shader_parameter("frame", frame)
 	for material: ShaderMaterial in _bed_materials.values():
 		material.set_shader_parameter("frame", frame)
+	for material: ShaderMaterial in arrow_processes:
+		material.set_shader_parameter("frame", frame)
 	for material: ShaderMaterial in [tracer_process, cell_tracer_process]:
 		material.set_shader_parameter("frame", frame)
 		material.set_shader_parameter("step_seconds",
 				delta * playback.flow_speed if playback.playing else 0.0)
+
+
+## How far off the camera looks [m]: arrows thin out by it.
+func set_view_distance(metres: float) -> void:
+	for child in arrows.get_children():
+		var particles := child as GPUParticles3D
+		(particles.draw_pass_1.surface_get_material(0) as ShaderMaterial).set_shader_parameter("view_distance", metres)
 
 
 ## The colour bands of the data view in use.
@@ -354,6 +370,19 @@ func _build_tracers(bounds: AABB) -> void:
 		total += length
 	_emit(tracer_process, clampi(int(total / 2.0), 500, TRACERS), bounds)
 
+	# Arrows stand along five lanes of every route: see tracer_process.gdshader.
+	var across := int(package.manifest["lanes"].get("across", 16))
+	var routes := lengths.size() / across
+	var longest := 0.0
+	var drawn := 0.0
+	for route in routes:
+		var length: float = lengths[route * across + across / 2]
+		drawn += 5.0 * length
+		longest = maxf(longest, length)
+	var spacing := maxf(FINEST, drawn / ARROWS)
+	var still := _emit_arrows(tracer_process, ceili(longest / spacing) * 5 * routes, spacing, bounds)
+	still.set_shader_parameter("across", across)
+
 
 func _build_cell_tracers(bounds: AABB) -> void:
 	cell_tracer_process.shader = preload("res://shaders/tracer_cells.gdshader")
@@ -370,15 +399,39 @@ func _build_cell_tracers(bounds: AABB) -> void:
 		cell_tracer_process.set_shader_parameter(key, values[key])
 	_emit(cell_tracer_process, clampi(package.n_cells * 3, 500, TRACERS), bounds)
 
+	var extent := Vector2(found["columns"], found["rows"]) * float(found["step"])
+	var spacing := maxf(FINEST, sqrt(extent.x * extent.y / ARROWS))
+	var columns := ceili(extent.x / spacing)
+	var still := _emit_arrows(cell_tracer_process, columns * ceili(extent.y / spacing), spacing, bounds)
+	still.set_shader_parameter("columns", columns)
+
+
+## Arrows are tracers that stay where they are: the same shader, told to stand still.
+func _emit_arrows(drifting: ShaderMaterial, amount: int, spacing: float, bounds: AABB) -> ShaderMaterial:
+	var process := drifting.duplicate() as ShaderMaterial
+	process.set_shader_parameter("still", true)
+	process.set_shader_parameter("spacing", spacing)
+	arrow_processes.append(process)
+	var draw := ShaderMaterial.new()
+	draw.shader = preload("res://shaders/arrow_draw.gdshader")
+	draw.render_priority = 2
+	draw.set_shader_parameter("spacing", spacing)
+	draw.set_shader_parameter("fastest", float(package.manifest["max"]["velocity"]))
+	_particles(arrows, process, draw, amount, bounds)
+	return process
+
 
 func _emit(process: ShaderMaterial, amount: int, bounds: AABB) -> void:
-	var quad := QuadMesh.new()
 	var draw := ShaderMaterial.new()
 	draw.shader = preload("res://shaders/tracer_draw.gdshader")
 	draw.render_priority = 2
 	draw.set_shader_parameter("size", 0.12)
-	quad.material = draw
+	_particles(tracers, process, draw, amount, bounds)
 
+
+func _particles(parent: Node3D, process: ShaderMaterial, draw: ShaderMaterial, amount: int, bounds: AABB) -> void:
+	var quad := QuadMesh.new()
+	quad.material = draw
 	var particles := GPUParticles3D.new()
 	particles.amount = amount
 	particles.fixed_fps = 0  # one step per frame, as the step length assumes
@@ -389,4 +442,4 @@ func _emit(process: ShaderMaterial, amount: int, bounds: AABB) -> void:
 	particles.draw_pass_1 = quad
 	particles.visibility_aabb = bounds
 	particles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	tracers.add_child(particles)
+	parent.add_child(particles)

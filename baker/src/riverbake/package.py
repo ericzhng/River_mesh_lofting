@@ -288,6 +288,15 @@ def _routes(model: Model, full: list[Strip], links: dict[tuple[int, int], Strip]
     return [join(chain) for k in sources for chain in follow(k, ())]
 
 
+def _across(scene: Scene) -> np.ndarray:
+    """Which columns of a route carry a tracer lane: twelve in the channel and two on each floodplain."""
+    c = scene.counts
+    last = sum(c)
+    channel = np.linspace(c[0], c[0] + c[1] + c[2], 14)[1:-1]
+    banks = np.r_[np.linspace(0, c[0], 4)[1:-1], np.linspace(last - c[3], last, 4)[1:-1]]
+    return np.unique(np.round(np.r_[channel, banks]).astype(int))
+
+
 def lanes(scene: Scene) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Tracer paths resampled at equal distances.
 
@@ -297,11 +306,7 @@ def lanes(scene: Scene) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
     if not scene.routes:
         return np.zeros((0, 0, 4)), np.zeros((0, 0, 4)), np.zeros(0)
-    c = scene.counts
-    last = sum(c)
-    channel = np.linspace(c[0], c[0] + c[1] + c[2], 14)[1:-1]
-    banks = np.r_[np.linspace(0, c[0], 4)[1:-1], np.linspace(last - c[3], last, 4)[1:-1]]
-    chosen = np.unique(np.round(np.r_[channel, banks]).astype(int))
+    chosen = _across(scene)
     longest = max(float(np.linalg.norm(np.diff(r.xy.mean(axis=1), axis=0), axis=1).sum()) for r in scene.routes)
     samples = int(np.clip(np.ceil(longest / scene.ds), 256, 4096))
     position, data, lengths = [], [], []
@@ -543,7 +548,12 @@ def write(model: Model, scene: Scene, path: str | Path, other: Model | None = No
         "has_ground": scene.ground is not None,
         "has_sides": scene.sides is not None,
         "water_faces": faces,
-        "lanes": {"count": len(lengths), "samples": position.shape[1], "lengths": lengths.tolist()},
+        "lanes": {
+            "count": len(lengths),
+            "samples": position.shape[1],
+            "lengths": lengths.tolist(),
+            "across": len(lengths) // max(len(scene.routes), 1),
+        },
         "bounds": {"min": everything.min(axis=0).tolist(), "max": everything.max(axis=0).tolist()},
         "max": {
             "depth": max([*depths, 0.1]),

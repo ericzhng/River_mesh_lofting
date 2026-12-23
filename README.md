@@ -69,7 +69,7 @@ godot --path viewer -- path\to\model.river
 | `M` | Water: clear, natural, silty, muddy |
 | `P` | Maximum flood: the highest water of the run everywhere. Play or the time slider returns to the run |
 | `C` | Colour: realistic, depth, velocity, water surface, and water level change when baked with `--compare` |
-| `X` `T` `G` | Cross-sections and cell outlines, tracers, ground |
+| `X` `T` `G` | Cross-sections and cell outlines; flow as streaks, arrows or not at all; ground |
 | `-` `=` | Vertical exaggeration (1 = true scale) |
 | `L` | Quality: low, medium, high |
 | `;` `'` | Turn the sun; with Shift, lower and higher |
@@ -81,9 +81,9 @@ Depth, velocity and water level are shown in up to ten bands with round edges, l
 
 The maximum view (`P`) shows depth, water level and, with `--compare`, the change of the maxima. It uses the maximum HEC-RAS stores for every cross-section and cell, which includes peaks between output times. Packages baked before this have no maxima; bake them again.
 
-The clock shows the date and time of the simulation and the hours since its start. The hydrograph plays fast (the HUD shows the factor) while ripples and tracers move at true speed. Tracers are drawn as short streaks along the flow, longer where the water is faster.
+The clock shows the date and time of the simulation and the hours since its start. The hydrograph plays fast (the HUD shows the factor) while ripples and tracers move at true speed. Tracers are drawn as short streaks along the flow, longer where the water is faster. For figures, `T` shows arrows instead: they stand at fixed places, point with the flow, grow with its speed and thin out as you zoom out.
 
-For scripted pictures and timing, after `--`: `--shot out.png`, `--time <seconds>`, `--look x,z,distance,heading,pitch`, `--cam x,y,z,heading,pitch`, `--mode bird|fly|walk`, `--color 0..4`, `--limit <top of the colour scale>`, `--maximum`, `--long-profile`, `--probe <section>`, `--cell <number>`, `--overlay`, `--exaggeration <n>`, `--ground 0`, `--tracers 0`, `--hud 0`, `--quality low|medium|high`, `--sun <heading>,<height>` [deg], `--water clear|natural|silty|muddy`, `--size <width>x<height>` (default 1920x1080), and `--bench <frames>`, which prints frames per second, graphics time per frame, load time and memory.
+For scripted pictures and timing, after `--`: `--shot out.png`, `--time <seconds>`, `--look x,z,distance,heading,pitch`, `--cam x,y,z,heading,pitch`, `--mode bird|fly|walk`, `--color 0..4`, `--limit <top of the colour scale>`, `--maximum`, `--long-profile`, `--probe <section>`, `--cell <number>`, `--overlay`, `--exaggeration <n>`, `--ground 0`, `--tracers 0|arrows`, `--hud 0`, `--quality low|medium|high`, `--sun <heading>,<height>` [deg], `--water clear|natural|silty|muddy`, `--size <width>x<height>` (default 1920x1080), and `--bench <frames>`, which prints frames per second, graphics time per frame, load time and memory.
 
 ## Demo
 

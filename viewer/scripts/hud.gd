@@ -9,7 +9,7 @@ const COLOR_MODES := ["realistic", "depth", "velocity", "water surface", "water 
 const HELP := """left-drag rotate    right-drag or Shift-drag pan    wheel zoom    click a cross-section or 2D cell for details
 1 bird   2 fly   3 walk    W A S D move    Q E down/up    Shift faster    wheel while dragging: fly speed
 Space play/pause    , . hydrograph speed    [ ] ripple speed    - = vertical exaggeration
-C colour mode    X cross-sections and cells    T tracers    G ground    R reset view    O open    H help
+C colour mode    X cross-sections and cells    T streaks, arrows    G ground    R reset view    O open    H help
 F long profile    P maximum flood    L quality    M water clear to muddy    ; ' turn the sun (with Shift: lower, higher)"""
 
 var units := Units.new()

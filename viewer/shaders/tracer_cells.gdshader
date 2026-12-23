@@ -12,6 +12,9 @@ uniform vec2 lookup_origin;
 uniform float lookup_step;
 uniform int cell_count;
 uniform float step_seconds; // model seconds to move this frame
+uniform bool still = false; // arrows on a square lattice, not drifting tracers
+uniform float spacing = 5.0; // between arrows [m]
+uniform int columns = 1; // of the lattice
 
 float rand(inout uint seed) {
 	seed = seed * 747796405u + 2891336453u;
@@ -55,17 +58,25 @@ void start() {
 void process() {
 	uint seed = NUMBER * 2654435761u + RANDOM_SEED + uint(TIME * 977.0);
 	vec2 p = TRANSFORM[3].xz;
+	if (still) { // CUSTOM: unused, unused, column, row
+		ivec2 at = ivec2(int(NUMBER) % columns, int(NUMBER) / columns);
+		p = lookup_origin + (vec2(at) + 0.5) * spacing;
+		CUSTOM = vec4(0.0, 0.0, vec2(at));
+	}
 	int cell = cell_at(p);
 	vec4 a = cell < 0 ? vec4(0.0) : cell_values(cell);
 	bool wet = a.w > 0.02;
-	if (wet) {
-		p += a.yz * step_seconds;
-	}
-	CUSTOM.z += wet ? step_seconds : step_seconds * 4.0 + 0.02;
-	float fade = wet ? sin(3.14159 * clamp(CUSTOM.z / CUSTOM.w, 0.0, 1.0)) : 0.0;
-	if (CUSTOM.z > CUSTOM.w) {
-		p = spawn(CUSTOM, seed, false);
-		fade = 0.0;
+	float fade = wet ? 1.0 : 0.0;
+	if (!still) {
+		if (wet) {
+			p += a.yz * step_seconds;
+		}
+		CUSTOM.z += wet ? step_seconds : step_seconds * 4.0 + 0.02;
+		fade = wet ? sin(3.14159 * clamp(CUSTOM.z / CUSTOM.w, 0.0, 1.0)) : 0.0;
+		if (CUSTOM.z > CUSTOM.w) {
+			p = spawn(CUSTOM, seed, false);
+			fade = 0.0;
+		}
 	}
 	COLOR = vec4(1.0, 1.0, 1.0, fade);
 	TRANSFORM[0].xyz = wet ? vec3(a.y, 0.0, a.z) : vec3(0.0); // the velocity, which the streak follows

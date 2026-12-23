@@ -7,6 +7,9 @@ uniform sampler2D lanes_position : filter_nearest, repeat_disable; // x, bed, z,
 uniform sampler2D lanes_data : filter_nearest, repeat_disable; // section 0, section 1, fraction, offset
 uniform sampler2D lane_lengths : filter_nearest, repeat_disable;
 uniform float step_seconds; // model seconds to move this frame
+uniform bool still = false; // arrows at fixed places along five lanes of each route, not drifting tracers
+uniform int across = 16; // lanes across each route
+uniform float spacing = 5.0; // between arrows along a lane [m]
 
 float rand(inout uint seed) {
 	seed = seed * 747796405u + 2891336453u;
@@ -30,6 +33,18 @@ void start() {
 
 void process() {
 	uint seed = NUMBER * 2654435761u + RANDOM_SEED + uint(TIME * 977.0);
+	if (still) { // CUSTOM: lane, fraction along it, place along it, 0 for the middle of the channel
+		int routes = textureSize(lanes_position, 0).y / across;
+		int k = int(NUMBER);
+		int which = k % 5;
+		int route = (k / 5) % routes;
+		int along = k / (5 * routes);
+		// The middle of the channel, a quarter of the way in from either side, and the two floodplains.
+		int offsets[5] = {across / 2, across / 4, (3 * across) / 4, 1, across - 2};
+		int at = route * across + clamp(offsets[which], 0, across - 1);
+		float share = (float(along) + 0.5) * spacing / texelFetch(lane_lengths, ivec2(at, 0), 0).r;
+		CUSTOM = vec4(float(at), share, float(along), float(min(which, 1)));
+	}
 	int lane = int(CUSTOM.x + 0.5);
 	int samples = textureSize(lanes_position, 0).x;
 	float s = CUSTOM.y * float(samples - 1);
@@ -43,19 +58,24 @@ void process() {
 	bool wet = depth > 0.05 && d.w >= b.x && d.w <= b.y;
 	float speed = wet ? sign(a.y) * abs(a.w) * pow(depth, 2.0 / 3.0) / max(p.w, 0.005) : 0.0;
 
-	CUSTOM.y += speed * step_seconds / texelFetch(lane_lengths, ivec2(lane, 0), 0).r;
-	CUSTOM.z += step_seconds;
-	if (CUSTOM.z > CUSTOM.w || CUSTOM.y >= 1.0 || CUSTOM.y < 0.0) {
-		spawn(CUSTOM, seed, false);
+	float fade = 0.0;
+	if (still) {
+		fade = wet && CUSTOM.y < 1.0 ? 1.0 : 0.0;
+	} else {
+		CUSTOM.y += speed * step_seconds / texelFetch(lane_lengths, ivec2(lane, 0), 0).r;
+		CUSTOM.z += step_seconds;
+		if (CUSTOM.z > CUSTOM.w || CUSTOM.y >= 1.0 || CUSTOM.y < 0.0) {
+			spawn(CUSTOM, seed, false);
+		}
+		fade = wet ? sin(3.14159 * clamp(CUSTOM.z / CUSTOM.w, 0.0, 1.0)) : 0.0;
 	}
-	float fade = wet ? sin(3.14159 * clamp(CUSTOM.z / CUSTOM.w, 0.0, 1.0)) : 0.0;
 	COLOR = vec4(1.0, 1.0, 1.0, fade);
 	TRANSFORM = mat4(1.0);
 	vec2 way = texelFetch(lanes_position, ivec2(i + 1, lane), 0).xz - texelFetch(lanes_position, ivec2(i, lane), 0).xz;
 	way = normalize(way + vec2(1e-9, 0.0)) * speed;
 	TRANSFORM[0].xyz = vec3(way.x, 0.0, way.y); // the velocity, which the streak follows
 	TRANSFORM[3].xyz = vec3(p.x, a.x + 0.03, p.z);
-	if (!wet) {
+	if (!wet && !still) {
 		CUSTOM.z += step_seconds * 4.0 + 0.02; // move dry tracers elsewhere soon
 	}
 }
