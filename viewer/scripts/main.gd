@@ -4,7 +4,7 @@ extends Node3D
 ## [--cell n] [--overlay] [--maximum] [--long-profile] [--exaggeration k] [--ground 0] [--tracers 0|arrows] [--frames n] [--bench n]
 ## [--size WxH] [--quality low|medium|high] [--sun heading,height] [--hud 0]
 ## [--water clear|natural|silty|muddy] [--limit top-of-colour-scale] [--view saved-view]
-## [--figure out.png] [--tour out.mp4|avi] [--seconds view-to-view] [--title t] [--rays 1]
+## [--figure out.png] [--tour out.mp4|avi] [--seconds view-to-view] [--title t] [--rays 0|1]
 
 const WARM_UP := 60  # frames drawn before a timing starts
 const REST_AFTER := 30  # frames without a change before drawing stops
@@ -42,8 +42,7 @@ var _path := ""  # of the package shown
 var _opening := ""  # of the one being read
 var _export: Export  # while a picture or a video is made
 var _stop_export := false
-var _rays: RayReflections  # trial: ray-traced reflections; null when off
-var _want_rays := false
+var _rays: RayReflections  # ray-traced reflections; null while off
 
 
 func _ready() -> void:
@@ -209,8 +208,7 @@ func _show(loaded: RiverPackage) -> void:
 	_set_color_mode(_color_mode)  # the new water material starts realistic
 	builder.set_water(scenery.water)
 	builder.set_reflections(Scenery.REFLECTIONS[scenery.quality])
-	_want_rays = _want_rays or _options.get("rays", "0") == "1"
-	if _want_rays:
+	if scenery.rays:
 		_start_rays()
 	_load_seconds = (Time.get_ticks_usec() - _read_since) / 1e6
 	# What could not be read is said on opening; not in scripted pictures.
@@ -281,7 +279,8 @@ func _apply_options() -> void:
 		hud.visible = false
 
 
-## Quality level and sun: as last chosen, unless a scripted run or the command line says otherwise.
+## Quality level, sun, water and reflections: as last chosen, unless a scripted run or the command line says
+## otherwise.
 func _set_up_picture() -> void:
 	scenery.quality = Scenery.for_this_computer()
 	if not _unattended():
@@ -293,6 +292,8 @@ func _set_up_picture() -> void:
 		scenery.turn_sun(v[0] - scenery.sun_heading, v[1] - scenery.sun_height)
 	if _options.has("water"):
 		scenery.water = maxi(WaterLook.NAMES.find(_options["water"]), 0)
+	if _options.has("rays"):
+		scenery.rays = _options["rays"] == "1"
 	scenery.apply(get_viewport())
 	hud.quality = Scenery.NAMES[scenery.quality]
 	hud.water = WaterLook.NAMES[scenery.water]
@@ -315,9 +316,10 @@ func _set_quality(level: int) -> void:
 		builder.set_reflections(Scenery.REFLECTIONS[scenery.quality])
 
 
-## Trial: ray-traced reflections on or off, where the card can trace rays.
+## Ray-traced reflections on or off, where the card can trace rays.
 func _set_rays(on: bool) -> void:
-	_want_rays = on
+	scenery.rays = on
+	scenery.save_settings()
 	_drop_rays()
 	if on:
 		_start_rays()

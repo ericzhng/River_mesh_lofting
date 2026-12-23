@@ -19,6 +19,7 @@ var quality := Quality.MEDIUM
 var sun_heading := 145.0  # compass direction of the sun [deg]
 var sun_height := 42.0  # above the horizon [deg]
 var water := 1  # from clear to muddy: an index into WaterLook.NAMES
+var rays := false  # ray-traced reflections, where the card can trace rays
 
 var _environment := Environment.new()
 var _world := WorldEnvironment.new()
@@ -61,7 +62,7 @@ func _init() -> void:
 	turn_sun(0.0, 0.0)
 
 
-## Trial: run this effect on every view of the scene, or none.
+## Run this effect on every view of the scene, or none.
 func set_effect(effect: CompositorEffect) -> void:
 	var compositor: Compositor = null
 	if effect != null:
@@ -70,7 +71,7 @@ func set_effect(effect: CompositorEffect) -> void:
 	_world.compositor = compositor
 
 
-## Trial: tell the ray tracer where the sun stands and how bright it is.
+## Tell the ray tracer where the sun stands and how bright it is.
 func light_rays(rays: RayReflections) -> void:
 	rays.update(_sun, _environment)
 
@@ -85,7 +86,7 @@ static func for_this_computer() -> Quality:
 	return Quality.MEDIUM
 
 
-## The quality and sun chosen last time.
+## The quality, sun, water and reflections chosen last time.
 func load_settings() -> void:
 	var file := ConfigFile.new()
 	if file.load(SETTINGS) != OK:
@@ -94,6 +95,7 @@ func load_settings() -> void:
 	sun_heading = file.get_value("view", "sun_heading", sun_heading)
 	sun_height = file.get_value("view", "sun_height", sun_height)
 	water = clampi(file.get_value("view", "water", water), 0, WaterLook.NAMES.size() - 1)
+	rays = bool(file.get_value("view", "rays", rays))
 	turn_sun(0.0, 0.0)
 
 
@@ -104,6 +106,7 @@ func save_settings() -> void:
 	file.set_value("view", "sun_heading", sun_heading)
 	file.set_value("view", "sun_height", sun_height)
 	file.set_value("view", "water", water)
+	file.set_value("view", "rays", rays)
 	if file.save(SETTINGS) != OK:
 		push_warning("Cannot save %s" % SETTINGS)
 

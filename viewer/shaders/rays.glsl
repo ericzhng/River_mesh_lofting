@@ -2,7 +2,7 @@
 // Copyright: (c) 2026 Hui Zhang. All rights reserved.
 // Date: 2026-12-23
 //
-// Trial: what water mirrors, found by tracing rays (scripts/ray_reflections.gd). For each pixel of a half-size
+// What water mirrors, found by tracing rays (scripts/ray_reflections.gd). For each pixel of a half-size
 // picture one ray leaves the water (or whatever lies there; only water reads the result) as from a level
 // mirror, and one goes from what it hits towards the sun. Alpha is 0 where the ray reaches the sky.
 

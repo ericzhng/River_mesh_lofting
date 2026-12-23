@@ -138,8 +138,8 @@ func set_pixel_scale(scale_: float) -> void:
 		(particles.draw_pass_1.surface_get_material(0) as ShaderMaterial).set_shader_parameter("pixel_scale", scale_)
 
 
-## Trial: mirror the ray-traced image in the water, or none. The water then writes its depth, so that the
-## rays start on it.
+## Mirror the ray-traced image in the water, or none. The water then writes its depth, so that the rays
+## start on it.
 func set_rays(image: Texture2D) -> void:
 	var plain: Shader = preload("res://shaders/water.gdshader")
 	var shader := plain

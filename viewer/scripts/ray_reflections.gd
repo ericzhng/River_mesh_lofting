@@ -3,7 +3,7 @@
 # Date: 2026-12-23
 class_name RayReflections
 extends CompositorEffect
-## Trial: ray-traced reflections. After the picture is drawn, a ray is traced for each pixel of a half-size
+## Ray-traced reflections. After the picture is drawn, a ray is traced for each pixel of a half-size
 ## image against the bed, ground and structures (shaders/rays.glsl); the water mirrors that image in the next
 ## frame. Needs Vulkan and a card with ray tracing.
 

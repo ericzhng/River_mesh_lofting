@@ -92,7 +92,7 @@ func fill(title: String) -> void:
 			menu.add_separator("Quality   L")
 			for i in Scenery.NAMES.size():
 				_radio(menu, Scenery.NAMES[i].capitalize(), &"quality", i, now["quality"] == i)
-			_check(menu, "Ray-traced reflections (trial)", &"rays", now["rays"], now["can_trace"])
+			_check(menu, "Ray-traced reflections", &"rays", now["rays"], now["can_trace"])
 			menu.add_separator("Sun   ; '")
 			_item(menu, "Turn left", &"sun_turn", true, -15)
 			_item(menu, "Turn right", &"sun_turn", true, 15)
