@@ -46,7 +46,7 @@ func _to_map(point: Vector2) -> Vector2:
 
 
 func _draw() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.55))
+	draw_rect(Rect2(Vector2.ZERO, size), UiTheme.PANEL)
 	for ring in _areas:
 		var outline := PackedVector2Array()
 		for p in ring:

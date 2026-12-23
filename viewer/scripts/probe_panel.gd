@@ -51,7 +51,7 @@ func _text(at: Vector2, text: String, color := Color.WHITE, font_size := 14) -> 
 
 
 func _draw_cell() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0.04, 0.06, 0.08, 0.88))
+	draw_rect(Rect2(Vector2.ZERO, size), UiTheme.PANEL)
 	var now := _package.probe_cell(cell, time)
 	_text(Vector2(12, 22), _package.cell_label(cell), Color(1.0, 0.85, 0.2), 15)
 	_text(Vector2(12, 42), "water surface %s    lowest ground %s" % [
@@ -76,7 +76,7 @@ func _draw() -> void:
 		return
 	if section < 0:
 		return
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0.04, 0.06, 0.08, 0.88))
+	draw_rect(Rect2(Vector2.ZERO, size), UiTheme.PANEL)
 	var info: Dictionary = _package.manifest["sections"][section]
 	var now := _package.probe(section, time)
 	var mark := "  (interpolated by HEC-RAS)" if info["interpolated"] else ""

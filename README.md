@@ -53,6 +53,8 @@ Run `RiverViewer.exe` (see [Build the app](#build-the-app)) and open a `.river` 
 godot --path viewer -- path\to\model.river
 ```
 
+Buttons along the top open a package and hold the view, colour, layer and setting menus; "Keys" (`H`) shows the keys below. What the converter could not read or show is listed when a package opens, and again with "Notes". The controls grow with the screen's scaling and size.
+
 | Input | Action |
 |---|---|
 | `1` `2` `3` | Bird, fly, walk |
@@ -73,7 +75,7 @@ godot --path viewer -- path\to\model.river
 | `-` `=` | Vertical exaggeration (1 = true scale) |
 | `L` | Quality: low, medium, high |
 | `;` `'` | Turn the sun; with Shift, lower and higher |
-| `R`, `O`, `H` | Reset view, open, help |
+| `R`, `O`, `H` | Reset view, open, key help |
 
 The viewer picks a quality level from the graphics card: low for integrated graphics (lower 3D resolution, no corner shading, water that mirrors the sky alone), high for cards with ray tracing, medium otherwise. At medium and high the water also mirrors the banks and structures that are in the picture. The level, the water and the sun are remembered. In the colour modes the light has no effect on the water: it shows exactly the colours of the legend.
 

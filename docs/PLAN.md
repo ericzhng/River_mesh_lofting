@@ -115,6 +115,8 @@ JSON manifest plus float32, int32 and uint16 arrays; its format number is 3.
   draws from the values the viewer already holds.
 - Flow arrows are the tracer particle shaders told to stand still, at fixed places along five lanes
   of each route or on a lattice over 2D cells; `arrow_draw.gdshader` leaves arrows out by distance.
+- `toolbar.gd` fills its menus from the app's state when they open; `ui_theme.gd` holds the one look
+  and how much the controls are enlarged.
 
 ## Verification
 
@@ -141,7 +143,7 @@ before and after each step.
 - [x] 4. Water: rippled texture, path-length colour, screen-space reflections, foam, streaks. Low
   quality at 1080p takes at most 1.47 ms per frame on the fixed views (target 1.5 ms); High at
   2560×1440 runs at 194 frames per second or more, the 100,000-cell model included.
-- [ ] 5. Reading values: one colour table, maximum flood, long profile, arrows, date and time, toolbar.
+- [x] 5. Reading values: one colour table, maximum flood, long profile, arrows, date and time, toolbar.
 - [ ] 6. Saved views, map view, pictures up to 8K with title and scale bar, videos.
 - [ ] 7. Ray tracing trial: ray-traced reflections, kept only if preferred and fast enough.
 

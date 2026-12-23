@@ -2,7 +2,6 @@ class_name Hud
 extends CanvasLayer
 ## On-screen controls and read-outs.
 
-signal open_requested
 signal map_picked(x: float, z: float)
 
 const COLOR_MODES := ["realistic", "depth", "velocity", "water surface", "water level change"]
@@ -13,6 +12,8 @@ C colour mode    X cross-sections and cells    T streaks, arrows    G ground    
 F long profile    P maximum flood    L quality    M water clear to muddy    ; ' turn the sun (with Shift: lower, higher)"""
 
 var units := Units.new()
+var toolbar := Toolbar.new()
+var notes := PanelContainer.new()  # what the converter could not read or show
 var quality := ""  # name of the quality level in use
 var water := ""  # name of the water setting in use
 var info := Label.new()
@@ -22,6 +23,9 @@ var probe := ProbePanel.new()
 var legend := Legend.new()
 var profile := LongProfile.new()  # along the river
 
+var _root := Control.new()
+var _notes_text := Label.new()
+var _help_wanted := false
 var _loading := PanelContainer.new()
 var _loading_label := Label.new()
 var _loading_bar := ProgressBar.new()
@@ -33,24 +37,42 @@ var _package: RiverPackage
 
 
 func _ready() -> void:
-	var root := Control.new()
-	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	var root := _root
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.theme = UiTheme.make()
 	add_child(root)
+	get_viewport().size_changed.connect(_fit)
+	_fit()
 	for label: Label in [info, help]:
 		label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
 		label.add_theme_constant_override("outline_size", 5)
 		label.add_theme_font_size_override("font_size", 14)
 		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		root.add_child(label)
-	info.position = Vector2(14, 10)
+	toolbar.position = Vector2(14, 8)
+	root.add_child(toolbar)
+	info.position = Vector2(14, 48)
 	help.text = HELP
-	_anchor(help, Vector2(0, 1), Rect2(14, -162, 800, 108))
+	help.visible = false
+	_notes_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_notes_text.custom_minimum_size.x = 440
+	var close := Button.new()
+	close.text = "Close"
+	close.focus_mode = Control.FOCUS_NONE
+	close.size_flags_horizontal = Control.SIZE_SHRINK_END
+	close.pressed.connect(func() -> void: notes.visible = false)
+	var listed := VBoxContainer.new()
+	listed.add_child(_notes_text)
+	listed.add_child(close)
+	notes.add_child(listed)
+	notes.position = Vector2(14, 112)
+	notes.visible = false
+	_anchor(help, Vector2(0, 1), Rect2(14, -164, 800, 108))
 	_anchor(map, Vector2(1, 0), Rect2(-314, 14, 300, 220))
 	_anchor(probe, Vector2(1, 1), Rect2(-474, -482, 460, 420))
 	_anchor(legend, Vector2(1, 0), Rect2(-460, 14, 138, 66))  # left of the map, clear of the panel below
 	map.picked.connect(func(x: float, z: float) -> void: map_picked.emit(x, z))
-	for control: Control in [map, probe, legend, profile]:
+	for control: Control in [map, probe, legend, profile, notes]:
 		root.add_child(control)
 	probe.visible = false
 	profile.visible = false
@@ -72,11 +94,6 @@ func _ready() -> void:
 	bar.offset_bottom = -10
 	bar.add_theme_constant_override("separation", 12)
 	root.add_child(bar)
-	var open := Button.new()
-	open.text = "Open…"
-	open.focus_mode = Control.FOCUS_NONE
-	open.pressed.connect(func() -> void: open_requested.emit())
-	bar.add_child(open)
 	_play.custom_minimum_size.x = 70
 	_play.focus_mode = Control.FOCUS_NONE
 	_play.pressed.connect(func() -> void: _playback.playing = not _playback.playing)
@@ -107,10 +124,26 @@ func _ready() -> void:
 	root.add_child(_loading)
 
 
+## Controls grow with the screen; the 3D view is not touched.
+func _fit() -> void:
+	var window := get_viewport().get_visible_rect().size
+	var factor := UiTheme.scale_for(window, DisplayServer.screen_get_dpi())
+	scale = Vector2(factor, factor)
+	_root.size = window / factor
+
+
 ## Show or hide the long profile. Models without cross-sections have none.
 func show_profile(on: bool) -> void:
 	profile.visible = on and _package.n_sections > 0
-	help.visible = not profile.visible
+	help.visible = _help_wanted and not profile.visible
+
+
+## Show or hide the key help, which takes the place of the long profile.
+func toggle_help() -> void:
+	_help_wanted = not help.visible
+	if _help_wanted:
+		profile.visible = false
+	help.visible = _help_wanted
 
 
 ## The profile runs through the reach of the open section, and stays clear of its panel.
@@ -167,7 +200,12 @@ func setup(package: RiverPackage, playback: Playback, rig: CameraRig) -> void:
 	map.setup(package, rig)
 	profile.setup(package, units)
 	profile.visible = false
-	help.visible = true
+	help.visible = _help_wanted
+	var listed: Array = package.manifest["notes"]
+	_notes_text.text = "Notes on this model\n\n• " + "\n• ".join(PackedStringArray(listed))
+	toolbar.notes.text = "Notes (%d)" % listed.size()
+	toolbar.notes.visible = not listed.is_empty()
+	notes.visible = false
 	probe.setup(package, units)
 
 
@@ -195,8 +233,6 @@ func update(rig: CameraRig, color_mode: int) -> void:
 		lines.append("MAXIMUM FLOOD: the highest water of the run at every place, not one moment")
 	if rig.exaggeration != 1.0:
 		lines.append("VERTICAL EXAGGERATION ×%.1f" % rig.exaggeration)
-	for note: String in _package.manifest["notes"]:
-		lines.append("note: " + note)
 	info.text = "\n".join(lines)
 	legend.visible = color_mode > 0
 	probe.time = _playback.time

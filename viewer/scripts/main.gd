@@ -31,6 +31,8 @@ var _still := 0  # frames since something changed
 var _seen := Transform3D()  # where the camera was in the last frame
 var _dialog := FileDialog.new()
 var _quit := ConfirmationDialog.new()
+var _limit := ConfirmationDialog.new()  # asks for the top of the colour scale
+var _limit_box := SpinBox.new()
 
 
 func _ready() -> void:
@@ -44,7 +46,8 @@ func _ready() -> void:
 	add_child(hud)
 	_set_up_picture()
 	rig.clicked.connect(_on_clicked)
-	hud.open_requested.connect(func() -> void: _dialog.popup_centered_ratio(0.6))
+	hud.toolbar.chosen.connect(_do)
+	hud.toolbar.state = _state
 	hud.map_picked.connect(func(x: float, z: float) -> void: rig.jump_to(x, z))
 	_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 	_dialog.access = FileDialog.ACCESS_FILESYSTEM
@@ -56,6 +59,22 @@ func _ready() -> void:
 	_quit.ok_button_text = "Close"
 	_quit.confirmed.connect(func() -> void: get_tree().quit())
 	add_child(_quit)
+	_limit.title = "Top of the colour scale"
+	var column := VBoxContainer.new()
+	var label := Label.new()
+	label.text = "In the units of the project. 0 takes it from the results."
+	column.add_child(label)
+	_limit_box.max_value = 100000.0
+	_limit_box.step = 0.01
+	column.add_child(_limit_box)
+	_limit.add_child(column)
+	_limit.register_text_enter(_limit_box.get_line_edit())
+	_limit.confirmed.connect(func() -> void:
+		_limit_box.apply()
+		_limits[_color_mode] = _limit_box.value
+		_apply_scale()
+		_wake())
+	add_child(_limit)
 	get_window().files_dropped.connect(func(files: PackedStringArray) -> void: open(files[0]))
 	get_viewport().size_changed.connect(_wake)
 	if _options.has("shot") or _options.has("bench"):
@@ -153,6 +172,8 @@ func _show(loaded: RiverPackage) -> void:
 	builder.set_water(scenery.water)
 	builder.set_reflections(Scenery.REFLECTIONS[scenery.quality])
 	_load_seconds = (Time.get_ticks_usec() - _read_since) / 1e6
+	# What could not be read is said on opening; not in scripted pictures.
+	hud.notes.visible = not (package.manifest["notes"].is_empty() or _options.has("shot") or _options.has("bench"))
 	_apply_options()
 	_wake()
 
@@ -226,16 +247,16 @@ func _set_up_picture() -> void:
 	hud.water = WaterLook.NAMES[scenery.water]
 
 
-func _next_water() -> void:
-	scenery.water = posmod(scenery.water + 1, WaterLook.NAMES.size())
+func _set_water(kind: int) -> void:
+	scenery.water = posmod(kind, WaterLook.NAMES.size())
 	scenery.save_settings()
 	hud.water = WaterLook.NAMES[scenery.water]
 	if builder != null:
 		builder.set_water(scenery.water)
 
 
-func _next_quality() -> void:
-	scenery.quality = posmod(scenery.quality + 1, Scenery.NAMES.size()) as Scenery.Quality
+func _set_quality(level: int) -> void:
+	scenery.quality = posmod(level, Scenery.NAMES.size()) as Scenery.Quality
 	scenery.apply(get_viewport())
 	scenery.save_settings()
 	hud.quality = Scenery.NAMES[scenery.quality]
@@ -437,8 +458,8 @@ func _key(code: Key) -> void:
 		KEY_MINUS: _set_exaggeration(rig.exaggeration / 1.5)
 		KEY_EQUAL: _set_exaggeration(rig.exaggeration * 1.5)
 		KEY_C: _set_color_mode(_color_mode + 1)
-		KEY_L: _next_quality()
-		KEY_M: _next_water()
+		KEY_L: _set_quality(scenery.quality + 1)
+		KEY_M: _set_water(scenery.water + 1)
 		KEY_SEMICOLON: _turn_sun(0.0 if Input.is_key_pressed(KEY_SHIFT) else -15.0,
 				-5.0 if Input.is_key_pressed(KEY_SHIFT) else 0.0)
 		KEY_APOSTROPHE: _turn_sun(0.0 if Input.is_key_pressed(KEY_SHIFT) else 15.0,
@@ -447,17 +468,64 @@ func _key(code: Key) -> void:
 		KEY_T: builder.tracer_kind = (builder.tracer_kind + 1) % 3  # streaks, arrows, none
 		KEY_P: _set_maximum(not package.maximum)
 		KEY_F: hud.show_profile(not hud.profile.visible)
-		KEY_G:
-			if builder.ground_node != null:
-				builder.ground_node.visible = not builder.ground_node.visible
+		KEY_G: _toggle_ground()
 		KEY_R: rig.frame_model(builder._bounds())
 		KEY_O: _dialog.popup_centered_ratio(0.6)
-		KEY_H: hud.help.visible = not hud.help.visible
+		KEY_H: hud.toggle_help()
 		KEY_ESCAPE:
 			if hud.probe.visible:
 				hud.probe.close()
 			else:
 				_quit.popup_centered()
+
+
+func _toggle_ground() -> void:
+	if builder.ground_node != null:
+		builder.ground_node.visible = not builder.ground_node.visible
+
+
+## What is in use, for the menus of the toolbar.
+func _state() -> Dictionary:
+	if package == null:
+		return {}
+	var ground := builder.ground_node
+	return {
+		"mode": rig.mode, "exaggeration": rig.exaggeration, "color": _color_mode,
+		"colours": Hud.COLOR_MODES.size() - (1 if package.comparison.is_empty() else 0),
+		"maximum": package.maximum, "has_maximum": package.has_maximum, "water": scenery.water,
+		"overlay": builder.overlay.visible, "has_ground": ground != null,
+		"ground": ground != null and ground.visible, "map": hud.map.visible, "profile": hud.profile.visible,
+		"has_profile": package.n_sections > 0, "flow": builder.tracer_kind, "quality": scenery.quality,
+	}
+
+
+## A button or a menu item of the toolbar was pressed.
+func _do(action: StringName, value: int) -> void:
+	_wake()
+	if action == &"open":
+		_dialog.popup_centered_ratio(0.6)
+	if package == null:
+		return
+	match action:
+		&"mode": rig.set_mode(value as CameraRig.Mode)
+		&"reset": rig.frame_model(builder._bounds())
+		&"exaggeration": _set_exaggeration(value)
+		&"color": _set_color_mode(value)
+		&"maximum": _set_maximum(not package.maximum)
+		&"limit":
+			_limit_box.value = float(_limits.get(_color_mode, 0.0))
+			_limit.popup_centered()
+		&"water": _set_water(value)
+		&"overlay": builder.set_overlay(not builder.overlay.visible)
+		&"ground": _toggle_ground()
+		&"map": hud.map.visible = not hud.map.visible
+		&"profile": hud.show_profile(not hud.profile.visible)
+		&"flow": builder.tracer_kind = value
+		&"quality": _set_quality(value)
+		&"sun_turn": _turn_sun(value, 0.0)
+		&"sun_raise": _turn_sun(0.0, value)
+		&"notes": hud.notes.visible = not hud.notes.visible
+		&"help": hud.toggle_help()
 
 
 ## The cross-section whose line passes under the mouse, or -1.

@@ -18,7 +18,7 @@ func show_scale(scale: ColorMap) -> void:
 func _draw() -> void:
 	if _scale == null:
 		return
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.55))
+	draw_rect(Rect2(Vector2.ZERO, size), UiTheme.PANEL)
 	var font := get_theme_default_font()
 	draw_string(font, Vector2(10, 18), _scale.title, HORIZONTAL_ALIGNMENT_LEFT, size.x - 16, 14)
 	draw_string(font, Vector2(10, 35), _scale.unit, HORIZONTAL_ALIGNMENT_LEFT, size.x - 16, 13)  # clips long names

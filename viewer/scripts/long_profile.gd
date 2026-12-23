@@ -136,7 +136,7 @@ func _notification(what: int) -> void:
 
 
 func _draw() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0.04, 0.06, 0.08, 0.88))
+	draw_rect(Rect2(Vector2.ZERO, size), UiTheme.PANEL)
 	if sections.is_empty():
 		return
 	var plot := _plot()
