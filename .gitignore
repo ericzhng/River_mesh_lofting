@@ -1,4 +1,28 @@
-build/**
-vendor/**
+# CMake and vendored libraries (legacy C++/CUDA app)
+build/
+vendor/
 
+# Python
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
 
+# Godot
+.godot/
+dist/
+
+# Generated data: baked models and HEC-RAS results
+*.river
+*.hdf
+*.dss
+
+# Python environments
+.venv/
+
+# Small trimmed HEC-RAS results used by the tests
+!baker/tests/data/*.hdf
+
+# Demo project written and computed by demo/confluence/make_demo.py
+demo/confluence/model/
