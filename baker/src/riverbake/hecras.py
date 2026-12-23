@@ -174,6 +174,11 @@ def _sections(hdf: h5py.File, scale: float) -> list[Section]:
     for i, row in enumerate(attributes):
         profile = profiles[i].astype(float) * scale
         manning = roughness[i].astype(float)
+        # HEC-RAS writes NaN for the roughness of an overbank that a section does not have.
+        manning = manning[np.isfinite(manning).all(axis=1)]
+        if not len(manning):
+            place = f"{text(row['River'])} {text(row['Reach'])} {text(row['RS'])}"
+            raise ValueError(f"Cross-section {place} has no Manning's n.")
         sections.append(
             Section(
                 river=text(row["River"]),

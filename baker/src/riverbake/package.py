@@ -626,7 +626,7 @@ def write(model: Model, scene: Scene, path: str | Path, other: Model | None = No
     manifest["photo"] = picture
     path.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=3) as archive:
-        archive.writestr("manifest.json", json.dumps(manifest))
+        archive.writestr("manifest.json", json.dumps(manifest, allow_nan=False))
         for name, array in arrays.items():
             kind = "<u2" if array.dtype == np.uint16 else "<i4" if name.endswith("index") else "<f4"
             archive.writestr(f"{name}.bin", np.ascontiguousarray(array, dtype=kind).tobytes())
