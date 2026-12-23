@@ -13,7 +13,8 @@ __pycache__/
 .godot/
 dist/
 
-# Generated data: baked models and HEC-RAS results
+# Generated data: baked models, HEC-RAS results and screenshots
+baker/out/
 *.river
 *.hdf
 *.dss
