@@ -52,7 +52,7 @@ def extent() -> tuple[float, float, float, float]:
     """Bounds of u06 with room around it."""
     model, _ = load("u06_junction")
     xy = np.concatenate([s.cut_line for s in model.sections])
-    return (*(xy.min(axis=0) - 400.0), *(xy.max(axis=0) + 400.0))
+    return (*(xy.min(axis=0) - 700.0), *(xy.max(axis=0) + 700.0))
 
 
 def raster_over(tmp_path: Path, extent: tuple[float, float, float, float], hole: bool = False) -> Path:
