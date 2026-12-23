@@ -2,7 +2,7 @@ extends SceneTree
 ## Drive the viewer with mouse events: godot --headless --script res://tests/mouse_test.gd -- file
 
 const NEAR := 2.0  # [px]
-const CHECKS := 36  # a script error skips checks without failing, so count them
+const CHECKS := 37  # a script error skips checks without failing, so count them
 
 var _main: Node
 var _rig: CameraRig
@@ -31,6 +31,7 @@ func _run() -> void:
 	_walking()
 	_overview_map()
 	_reopen()
+	_escape()
 	var passed := _failures == 0 and _checks == CHECKS
 	print("MOUSE ok" if passed else "MOUSE %d failures in %d of %d checks" % [_failures, _checks, CHECKS])
 	quit(0 if passed else 1)
@@ -151,6 +152,17 @@ func _reopen() -> void:
 	_main.open(OS.get_cmdline_user_args()[0])
 	var shown: int = _main.builder.water_material.get_shader_parameter("color_mode")
 	_check(shown == 2, "the colour mode survives opening a file")
+
+
+## Esc asks before closing.
+func _escape() -> void:
+	_main.hud.probe.close()
+	var key := InputEventKey.new()
+	key.physical_keycode = KEY_ESCAPE
+	key.pressed = true
+	root.push_input(key, true)
+	_check(_main._quit.visible, "Esc asks before closing")
+	_main._quit.hide()
 
 
 func _pan_keeps_hold(

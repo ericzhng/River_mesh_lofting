@@ -15,6 +15,7 @@ var _frame := 0
 var _bench_start := 0
 var _sun := DirectionalLight3D.new()
 var _dialog := FileDialog.new()
+var _quit := ConfirmationDialog.new()
 
 
 func _ready() -> void:
@@ -35,6 +36,10 @@ func _ready() -> void:
 	_dialog.use_native_dialog = true
 	_dialog.file_selected.connect(open)
 	add_child(_dialog)
+	_quit.dialog_text = "Close River Viewer?"
+	_quit.ok_button_text = "Close"
+	_quit.confirmed.connect(func() -> void: get_tree().quit())
+	add_child(_quit)
 	get_window().files_dropped.connect(func(files: PackedStringArray) -> void: open(files[0]))
 	if _options.has("shot") or _options.has("bench"):
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
@@ -237,7 +242,7 @@ func _key(code: Key) -> void:
 			if hud.probe.visible:
 				hud.probe.close()
 			else:
-				get_tree().quit()
+				_quit.popup_centered()
 
 
 ## Section under the mouse: the nearest section line on screen, else nearest to the ground hit.
