@@ -6,3 +6,9 @@ vec3 ramp(float t) {
 	int i = min(int(t), 3);
 	return pow(mix(stops[i], stops[i + 1], t - float(i)), vec3(2.2));
 }
+
+// Lower in blue, unchanged in white, higher in red; t runs from -1 to 1.
+vec3 change_ramp(float t) {
+	vec3 end = t < 0.0 ? vec3(0.08, 0.22, 0.75) : vec3(0.80, 0.08, 0.05);
+	return pow(mix(vec3(0.93), end, clamp(abs(t), 0.0, 1.0)), vec3(2.2));
+}

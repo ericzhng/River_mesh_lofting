@@ -12,7 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import apron, flow, junction
+from . import apron, compare, flow, junction
 from .geom import right_of
 from .hecras import FOOT
 from .layout import Layout, layout
@@ -182,10 +182,15 @@ def lanes(scene: Scene) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     return np.array(position), np.array(data), np.array(lengths)
 
 
+def _stride(model: Model) -> int:
+    """Keep every how many output times, so that they fit a texture."""
+    return max(1, int(np.ceil(len(model.results.time_s) / MAX_TEXTURE)))
+
+
 def results_arrays(model: Model, scene: Scene, z0: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """The two result textures, shaped (times, sections, 4), and the times kept."""
     res = model.results
-    stride = max(1, int(np.ceil(len(res.time_s) / MAX_TEXTURE)))
+    stride = _stride(model)
     if stride > 1:
         model.notes.append(f"Only every {stride}th output time is kept.")
     centre = np.array([p.centre_station for p in scene.placement.placed])
@@ -198,13 +203,14 @@ def results_arrays(model: Model, scene: Scene, z0: float) -> tuple[np.ndarray, n
     return a[::stride], b[::stride], res.time_s[::stride]
 
 
-def write(model: Model, scene: Scene, path: str | Path) -> Path:
+def write(model: Model, scene: Scene, path: str | Path, other: Model | None = None) -> Path:
     """Write the package.
 
     Args:
         model: The model.
         scene: Its geometry.
         path: Output file.
+        other: A second plan of the same river whose water levels are stored for comparison.
 
     Returns:
         The output path.
@@ -251,6 +257,16 @@ def write(model: Model, scene: Scene, path: str | Path) -> Path:
         [position[..., 0] - x0, position[..., 2] - z0, y0 - position[..., 1], position[..., 3]], axis=-1
     )
     arrays["lanes_data"] = lane_data
+
+    comparison = None
+    if other is not None:
+        chainage = np.array([placed.chainage for placed in scene.placement.placed])
+        theirs = compare.other_stage(model, other, chainage)[:: _stride(model)]
+        change = theirs - z0 - a[..., 0]
+        valid = np.isfinite(change)
+        change = np.where(valid, change, 0.0)
+        arrays["results_c"] = np.stack([change, valid, a[..., 0] + change, np.zeros_like(change)], axis=-1)
+        comparison = {"name": other.name, "max_change": max(float(np.abs(change).max()), 0.01)}
 
     sections = []
     for i, (section, placed) in enumerate(zip(model.sections, scene.placement.placed, strict=True)):
@@ -302,6 +318,7 @@ def write(model: Model, scene: Scene, path: str | Path) -> Path:
         "origin": [float(x0), float(y0), z0],
         "time_s": times.tolist(),
         "profiles": model.results.profiles,
+        "compare": comparison,
         "n_sections": len(model.sections),
         "meshes": mesh_names,
         "has_ground": scene.ground is not None,

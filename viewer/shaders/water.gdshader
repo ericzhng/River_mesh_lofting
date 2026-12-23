@@ -5,7 +5,9 @@ render_mode blend_mix, depth_draw_opaque, cull_disabled;
 #include "res://shaders/noise.gdshaderinc"
 #include "res://shaders/ramp.gdshaderinc"
 
-uniform int color_mode = 0; // 0 realistic, 1 depth, 2 velocity, 3 water surface
+uniform int color_mode = 0; // 0 realistic, 1 depth, 2 velocity, 3 water surface, 4 change from a second plan
+uniform sampler2D results_c : filter_nearest, repeat_disable; // change, valid, other stage
+uniform float max_change = 1.0;
 uniform float flow_time;
 uniform float max_depth = 3.0;
 uniform float max_velocity = 2.0;
@@ -18,6 +20,7 @@ varying float v_stage;
 varying float v_phi;
 varying float v_n;
 varying float v_froude;
+varying vec2 v_change; // change in water level, and the share of it that has data
 varying float v_outside; // > 0 outside the extent HEC-RAS allows to be wet
 varying vec2 v_flow;
 varying vec3 v_world;
@@ -30,6 +33,7 @@ void vertex() {
 	v_phi = a.w;
 	v_n = CUSTOM2.y;
 	v_froude = b.z;
+	v_change = color_mode == 4 ? blend_sections(results_c, CUSTOM0, CUSTOM1).xy : vec2(0.0);
 	v_outside = max(b.x - CUSTOM2.x, CUSTOM2.x - b.y);
 	v_flow = CUSTOM2.zw * sign(a.y);
 	VERTEX.y = a.x;
@@ -102,7 +106,11 @@ void fragment() {
 		} else if (color_mode == 3) {
 			value = (v_stage - stage_low) / max(stage_high - stage_low, 0.01);
 		}
-		vec3 color = ramp(value) * (0.92 + 0.08 * (h - 0.75));
+		vec3 color = ramp(value);
+		if (color_mode == 4) {
+			color = v_change.y > 0.999 ? change_ramp(v_change.x / max_change) : vec3(0.2);
+		}
+		color *= 0.92 + 0.08 * (h - 0.75);
 		ALBEDO = vec3(0.0);
 		EMISSION = color;
 		ROUGHNESS = 1.0;

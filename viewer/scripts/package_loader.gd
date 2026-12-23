@@ -15,6 +15,9 @@ var results_a: PackedFloat32Array  # (time, section, 4): stage, flow, velocity, 
 var results_b: PackedFloat32Array  # (time, section, 4): wet left, wet right, froude, top width
 var texture_a: ImageTexture
 var texture_b: ImageTexture
+var comparison: Dictionary = {}  # name and largest change of a second plan; empty without one
+var results_c: PackedFloat32Array  # (time, section, 4): change in stage, valid, other stage, unused
+var texture_c: ImageTexture
 var meshes: Dictionary = {}  # name -> ArrayMesh
 var mesh_kinds: Dictionary = {}  # name -> "reach" or "junction"
 var ground: ArrayMesh
@@ -49,6 +52,10 @@ func _load(path: String) -> void:
 	results_b = _floats("results_b")
 	texture_a = _texture(_bytes("results_a"), n_sections, n_times)
 	texture_b = _texture(_bytes("results_b"), n_sections, n_times)
+	if manifest.get("compare") != null:
+		comparison = manifest["compare"]
+		results_c = _floats("results_c")
+		texture_c = _texture(_bytes("results_c"), n_sections, n_times)
 	for entry: Dictionary in manifest["meshes"]:
 		var mesh_name: String = entry["name"]
 		meshes[mesh_name] = _channel_mesh(mesh_name)
@@ -132,7 +139,7 @@ func probe(section: int, time: float) -> Dictionary:
 	var lowest := INF
 	for z: float in info["elevation"]:
 		lowest = minf(lowest, z)
-	return {
+	var values := {
 		"stage": stage,
 		"flow": _value(results_a, section, 1, frame),
 		"velocity": _value(results_a, section, 2, frame),
@@ -142,6 +149,20 @@ func probe(section: int, time: float) -> Dictionary:
 		"froude": _value(results_b, section, 2, frame),
 		"width": _value(results_b, section, 3, frame),
 	}
+	if not comparison.is_empty() and _value(results_c, section, 1, frame) > 0.999:
+		values["change"] = _value(results_c, section, 0, frame)
+	return values
+
+
+## The second plan's stage of one section at every output time; NaN where there is none.
+func other_series(section: int) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	out.resize(n_times)
+	var offset := float(manifest["origin"][2])
+	for t in n_times:
+		var at := (t * n_sections + section) * 4
+		out[t] = results_c[at + 2] + offset if results_c[at + 1] > 0.5 else NAN
+	return out
 
 
 ## Stage or flow of one section at every output time.

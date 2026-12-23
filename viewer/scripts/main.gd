@@ -1,6 +1,6 @@
 extends Node3D
 ## River Viewer. Usage: viewer -- [model.river] [--shot out.png] [--time s] [--mode bird|fly|walk]
-## [--cam x,y,z,heading,pitch] [--look x,z,distance,heading,pitch] [--color 0..3] [--probe n]
+## [--cam x,y,z,heading,pitch] [--look x,z,distance,heading,pitch] [--color 0..4] [--probe n]
 ## [--overlay] [--exaggeration k] [--ground 0] [--tracers 0] [--frames n] [--bench n]
 
 var package: RiverPackage
@@ -151,7 +151,9 @@ func _build_environment() -> void:
 
 
 func _set_color_mode(mode: int) -> void:
-	_color_mode = posmod(mode, Hud.COLOR_MODES.size())
+	# The change mode needs a package baked with a second plan.
+	var modes := Hud.COLOR_MODES.size() - (1 if package.comparison.is_empty() else 0)
+	_color_mode = posmod(mode, modes)
 	builder.water_material.set_shader_parameter("color_mode", _color_mode)
 
 

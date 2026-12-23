@@ -1,0 +1,75 @@
+"""Water level of a second plan at the sections and output times of the base plan."""
+
+from __future__ import annotations
+
+import numpy as np
+
+from .model import Model
+
+
+def other_stage(base: Model, other: Model, chainage: np.ndarray) -> np.ndarray:
+    """The second plan's water surface on the base plan's grid.
+
+    Sections are matched by river, reach and river station. A base section without a match takes the change
+    interpolated along its reach from matched ones. Outputs are matched by elapsed time, profiles by name.
+
+    Args:
+        base: Plan being shown; notes are appended to it.
+        other: Plan it is compared with.
+        chainage: (n_sections,) position of every base section along its reach [m].
+
+    Returns:
+        (n_times, n_sections) water surface [m], NaN where the second plan has nothing to compare.
+
+    Raises:
+        ValueError: If one plan is steady and the other unsteady, or no cross-section matches.
+    """
+    ours, theirs = base.results, other.results
+    if bool(ours.profiles) != bool(theirs.profiles):
+        raise ValueError("Cannot compare a steady plan with an unsteady one.")
+    column = {section.key: i for i, section in enumerate(other.sections)}
+    matched = np.array([section.key in column for section in base.sections])
+    if not matched.any():
+        raise ValueError(f"{other.name} has no cross-section in common with {base.name}.")
+    theirs_stage = np.full(ours.stage.shape, np.nan)
+    theirs_stage[:, matched] = _rows(base, other)[:, [column[s.key] for s in base.sections if s.key in column]]
+
+    change = theirs_stage - ours.stage
+    for reach in base.reaches:
+        members = np.array(reach.sections)
+        known, unknown = members[matched[members]], members[~matched[members]]
+        if not len(unknown):
+            continue
+        if not len(known):
+            base.notes.append(f"Reach {reach.name} is not in {other.name}.")
+            continue
+        order = known[np.argsort(chainage[known])]
+        for t in range(len(change)):
+            change[t, unknown] = np.interp(chainage[unknown], chainage[order], change[t, order])
+        base.notes.append(
+            f"Reach {reach.name}: {len(unknown)} cross-sections are not in {other.name}; their change is interpolated."
+        )
+    return np.asarray(ours.stage + change)
+
+
+def _rows(base: Model, other: Model) -> np.ndarray:
+    """The second plan's stages, one row per base output."""
+    ours, theirs = base.results, other.results
+    rows = np.full((len(ours.time_s), theirs.stage.shape[1]), np.nan)
+    if ours.profiles:
+        by_name = [p in theirs.profiles for p in ours.profiles]
+        if not all(by_name):
+            base.notes.append("Profiles without a match by name are compared by their order.")
+        for row, (name, found) in enumerate(zip(ours.profiles, by_name, strict=True)):
+            source = theirs.profiles.index(name) if found else row
+            if source < len(theirs.stage):
+                rows[row] = theirs.stage[source]
+        return rows
+    if ours.start != theirs.start:
+        base.notes.append(f"{other.name} starts at {theirs.start}; plans are compared by elapsed time.")
+    inside = (ours.time_s >= theirs.time_s[0] - 1.0) & (ours.time_s <= theirs.time_s[-1] + 1.0)
+    for i in range(rows.shape[1]):
+        rows[inside, i] = np.interp(ours.time_s[inside], theirs.time_s, theirs.stage[:, i])
+    if not inside.all():
+        base.notes.append(f"{other.name} is shorter; there is no comparison after it ends.")
+    return rows

@@ -55,6 +55,7 @@ def main(argv: list[str] | None = None) -> int:
     bake.add_argument("--dn", type=float, help="column spacing across the channel [m]")
     bake.add_argument("--interp", choices=["linear", "pchip"], default="linear")
     bake.add_argument("--apron", type=float, help="width of the ground beside the channel [m], 0 for none")
+    bake.add_argument("--compare", type=Path, help="a second computed plan whose water levels to compare with")
     bake.add_argument("--terrain", type=Path, help="terrain raster (.tif or .vrt) for that ground")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
@@ -65,12 +66,17 @@ def main(argv: list[str] | None = None) -> int:
             logger.info(summary(model))
             return 0
         scene = package.build_scene(model, package.Options(args.ds, args.dn, args.interp, args.apron, args.terrain))
-        out = package.write(model, scene, args.output or Path(f"{model.name}.river"))
+        other = read_plan(args.compare) if args.compare else None
+        if other is not None and args.compare.name == args.plan.name:
+            other.name = str(args.compare.parent.name or args.compare.name)
+        out = package.write(model, scene, args.output or Path(f"{model.name}.river"), other)
     except (FileNotFoundError, ValueError, KeyError, OSError) as error:
         logger.error("error: %s", error)
         return 1
     logger.info(summary(model))
     vertices = sum(len(m.z) for m in scene.meshes.values())
+    for note in model.notes:
+        logger.debug(note)
     logger.info("wrote %s: %d channel vertices, ds %.2f m, dn %.2f m", out, vertices, scene.ds, scene.dn)
     return 0
 

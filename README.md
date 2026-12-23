@@ -40,6 +40,7 @@ Compute an unsteady or steady plan in HEC-RAS, then:
 |---|---|
 | `--ds`, `--dn` | Mesh spacing along and across the river [m]; chosen from the channel width by default |
 | `--interp pchip` | Smoother bed between sections; default is linear, like HEC-RAS |
+| `--compare` | A second computed plan of the same river, for before-and-after studies: adds a "water level change" colour mode (its level minus this plan's) and its level in the section panel |
 | `--terrain` | Terrain raster (`.tif` or `.vrt`, such as the one HEC-RAS uses) for the ground beside the channel, in the project's coordinates and units |
 | `--apron` | Width of the ground drawn beyond the sections [m]; `0` for none |
 
@@ -62,14 +63,14 @@ godot --path viewer -- path\to\model.river
 | Click the overview map | Jump there. The arrow marks the middle of a bird view, or where you stand |
 | Space, `,` `.` | Play or pause, hydrograph speed |
 | `[` `]` | Speed of ripples and tracers |
-| `C` | Colour: realistic, depth, velocity, water surface |
+| `C` | Colour: realistic, depth, velocity, water surface, and water level change when baked with `--compare` |
 | `X` `T` `G` | Cross-sections, tracers, ground |
 | `-` `=` | Vertical exaggeration (1 = true scale) |
 | `R`, `O`, `H` | Reset view, open, help |
 
 The hydrograph plays fast (the HUD shows the factor) while ripples and tracers move at true speed.
 
-For scripted pictures and timing, after `--`: `--shot out.png`, `--time <seconds>`, `--look x,z,distance,heading,pitch`, `--cam x,y,z,heading,pitch`, `--mode bird|fly|walk`, `--color 0..3`, `--probe <section>`, `--overlay`, `--exaggeration <n>`, `--ground 0`, `--tracers 0`, `--bench <frames>`.
+For scripted pictures and timing, after `--`: `--shot out.png`, `--time <seconds>`, `--look x,z,distance,heading,pitch`, `--cam x,y,z,heading,pitch`, `--mode bird|fly|walk`, `--color 0..4`, `--probe <section>`, `--overlay`, `--exaggeration <n>`, `--ground 0`, `--tracers 0`, `--bench <frames>`.
 
 ## Demo
 

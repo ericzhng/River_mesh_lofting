@@ -21,6 +21,9 @@ func build(river: RiverPackage) -> void:
 	water_material.shader = preload("res://shaders/water.gdshader")
 	water_material.render_priority = 1
 	_set_results(water_material)
+	if not river.comparison.is_empty():
+		water_material.set_shader_parameter("results_c", river.texture_c)
+		water_material.set_shader_parameter("max_change", float(river.comparison["max_change"]))
 	for key in ["depth", "velocity"]:
 		water_material.set_shader_parameter("max_" + key, float(river.manifest["max"][key]))
 	for key in ["stage_low", "stage_high"]:

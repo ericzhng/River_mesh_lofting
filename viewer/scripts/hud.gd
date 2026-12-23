@@ -5,7 +5,7 @@ extends CanvasLayer
 signal open_requested
 signal map_picked(x: float, z: float)
 
-const COLOR_MODES := ["realistic", "depth", "velocity", "water surface"]
+const COLOR_MODES := ["realistic", "depth", "velocity", "water surface", "water level change"]
 const HELP := """left-drag rotate    right-drag or Shift-drag pan    wheel zoom    click a cross-section for details
 1 bird   2 fly   3 walk    W A S D move    Q E down/up    Shift faster    wheel while dragging: fly speed
 Space play/pause    , . hydrograph speed    [ ] ripple speed    - = vertical exaggeration
@@ -130,6 +130,7 @@ func _update_legend(color_mode: int) -> void:
 	var limits: Dictionary = _package.manifest["max"]
 	var datum := float(_package.manifest["origin"][2])
 	legend.title = COLOR_MODES[color_mode]
+	legend.stops = Legend.CHANGE_STOPS if color_mode == 4 else Legend.STOPS
 	match color_mode:
 		1:
 			legend.low = units.length(0.0)
@@ -140,4 +141,8 @@ func _update_legend(color_mode: int) -> void:
 		3:
 			legend.low = units.length(float(limits["stage_low"]) + datum)
 			legend.high = units.length(float(limits["stage_high"]) + datum)
+		4:
+			legend.title = "level change: %s − this" % _package.comparison["name"]
+			legend.low = units.length(-float(_package.comparison["max_change"]))
+			legend.high = "+" + units.length(float(_package.comparison["max_change"]))
 	legend.queue_redraw()
