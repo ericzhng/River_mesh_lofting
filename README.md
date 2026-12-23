@@ -67,11 +67,15 @@ godot --path viewer -- path\to\model.river
 | `C` | Colour: realistic, depth, velocity, water surface, and water level change when baked with `--compare` |
 | `X` `T` `G` | Cross-sections and cell outlines, tracers, ground |
 | `-` `=` | Vertical exaggeration (1 = true scale) |
+| `L` | Quality: low, medium, high |
+| `;` `'` | Turn the sun; with Shift, lower and higher |
 | `R`, `O`, `H` | Reset view, open, help |
+
+The viewer picks a quality level from the graphics card: low for integrated graphics (lower 3D resolution, no corner shading), high for cards with ray tracing, medium otherwise. The level and the sun are remembered. In the colour modes the light has no effect on the water: it shows exactly the colours of the legend.
 
 The hydrograph plays fast (the HUD shows the factor) while ripples and tracers move at true speed.
 
-For scripted pictures and timing, after `--`: `--shot out.png`, `--time <seconds>`, `--look x,z,distance,heading,pitch`, `--cam x,y,z,heading,pitch`, `--mode bird|fly|walk`, `--color 0..4`, `--probe <section>`, `--cell <number>`, `--overlay`, `--exaggeration <n>`, `--ground 0`, `--tracers 0`, `--size <width>x<height>` (default 1920x1080), and `--bench <frames>`, which prints frames per second, graphics time per frame, load time and memory.
+For scripted pictures and timing, after `--`: `--shot out.png`, `--time <seconds>`, `--look x,z,distance,heading,pitch`, `--cam x,y,z,heading,pitch`, `--mode bird|fly|walk`, `--color 0..4`, `--probe <section>`, `--cell <number>`, `--overlay`, `--exaggeration <n>`, `--ground 0`, `--tracers 0`, `--hud 0`, `--quality low|medium|high`, `--sun <heading>,<height>` [deg], `--size <width>x<height>` (default 1920x1080), and `--bench <frames>`, which prints frames per second, graphics time per frame, load time and memory.
 
 ## Demo
 
