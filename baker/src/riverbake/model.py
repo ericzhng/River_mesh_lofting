@@ -85,12 +85,16 @@ class Structure:
 
 @dataclass
 class Results:
-    """Unsteady results, shaped (n_times, n_sections) in ``Model.sections`` order."""
+    """Results, shaped (n_times, n_sections) in ``Model.sections`` order.
+
+    For a steady plan each row is a profile: ``profiles`` names them and ``time_s`` just counts them.
+    """
 
     time_s: np.ndarray
     start: str
     stage: np.ndarray
     flow: np.ndarray
+    profiles: list[str] = field(default_factory=list)
 
 
 @dataclass

@@ -18,11 +18,13 @@ CASES = {
     "c06_network": f"{TRUTH}/coupled_1d2d/c06_realistic_network/model/fd1d_preissmann/c06_realistic_network.p01.hdf",
     "u07_weir": f"{TRUTH}/fd1d_preissmann/u07_inline_weir/model/u07_inline_weir.p01.hdf",
     "ex1_us": "trunk/ex1_hecras_1d_unsteady/reach1.p01.hdf",
+    "s06_steady": f"{TRUTH}/steady1d_standard_step/s06_junction/model/s06_junction.p01.hdf",
 }
 # Written by demo/confluence/make_demo.py in this repository: a meandering confluence with floodplains.
 DEMO = Path(__file__).resolve().parents[2] / "demo/confluence/model/confluence.p01.hdf"
 XS = "Geometry/Cross Sections"
 SERIES = "Results/Unsteady/Output/Output Blocks/Base Output/Unsteady Time Series"
+STEADY = "Results/Steady/Output/Output Blocks/Base Output/Steady Profiles"
 KEEP = (
     [
         f"{XS}/{name}"
@@ -55,6 +57,8 @@ KEEP = (
             "Time Date Stamp",
         )
     ]
+    + [f"{STEADY}/{name}" for name in ("Cross Sections/Water Surface", "Cross Sections/Flow", "Profile Names")]
+    + ["Results/Steady/Output/Geometry Info/Cross Section Attributes"]
 )
 
 

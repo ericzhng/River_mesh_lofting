@@ -20,11 +20,14 @@ logger = logging.getLogger("riverbake")
 def summary(model: Model) -> str:
     """Human-readable description of a model."""
     res = model.results
+    if res.profiles:
+        when = f"{len(res.profiles)} steady profiles ({', '.join(res.profiles)})"
+    else:
+        when = f"{len(res.time_s)} output times from {res.start}, {res.time_s[-1] / 3600:.1f} h"
     lines = [
         f"{model.name}: {len(model.sections)} cross-sections, {len(model.reaches)} reaches, "
         f"{len(model.junctions)} junctions ({model.units} source units, shown in metric)",
-        f"  {len(res.time_s)} output times from {res.start}, {res.time_s[-1] / 3600:.1f} h; "
-        f"stage {res.stage.min():.2f} to {res.stage.max():.2f} m, peak flow {res.flow.max():.1f} m3/s",
+        f"  {when}; stage {res.stage.min():.2f} to {res.stage.max():.2f} m, peak flow {res.flow.max():.1f} m3/s",
     ]
     for reach in model.reaches:
         members = [model.sections[i] for i in reach.sections]

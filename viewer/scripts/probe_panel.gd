@@ -103,11 +103,14 @@ func _draw_series(area: Rect2, values: PackedFloat32Array, title: String, format
 		low = minf(low, v)
 		high = maxf(high, v)
 	var rise := maxf(high - low, 1e-6)
-	var span := maxf(_package.times[-1] - _package.times[0], 1.0)
+	var steady := not _package.profiles.is_empty()
+	var span := maxf(_package.times[-1] - _package.times[0] + (1.0 if steady else 0.0), 1.0)
 	var line := PackedVector2Array()
 	for i in values.size():
-		line.append(area.position + Vector2((_package.times[i] - _package.times[0]) / span * area.size.x,
-				area.size.y - (values[i] - low) / rise * (area.size.y - 16.0)))
+		var y := area.size.y - (values[i] - low) / rise * (area.size.y - 16.0)
+		line.append(area.position + Vector2((_package.times[i] - _package.times[0]) / span * area.size.x, y))
+		if steady:  # a step per profile
+			line.append(area.position + Vector2((i + 1.0) / span * area.size.x, y))
 	draw_rect(area, Color(1, 1, 1, 0.05))
 	if line.size() > 1:
 		draw_polyline(line, Color(0.45, 0.8, 1.0), 1.5, true)

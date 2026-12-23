@@ -1,4 +1,4 @@
-"""Read the geometry and unsteady results of a computed HEC-RAS 1D plan file (``*.pNN.hdf``)."""
+"""Read the geometry and results, unsteady or steady, of a computed HEC-RAS 1D plan file (``*.pNN.hdf``)."""
 
 from __future__ import annotations
 
@@ -12,10 +12,11 @@ from .model import Junction, Model, Reach, Results, Section, Structure
 
 FOOT = 0.3048
 _SERIES = "Results/Unsteady/Output/Output Blocks/Base Output/Unsteady Time Series"
+_STEADY = "Results/Steady/Output/Output Blocks/Base Output/Steady Profiles"
 
 
 def read_plan(path: str | Path) -> Model:
-    """Read a computed unsteady plan.
+    """Read a computed plan.
 
     Args:
         path: HEC-RAS plan result file.
@@ -25,7 +26,7 @@ def read_plan(path: str | Path) -> Model:
 
     Raises:
         FileNotFoundError: If the file does not exist.
-        ValueError: If the file holds no 1D unsteady results.
+        ValueError: If the file holds no 1D results.
     """
     path = Path(path)
     if not path.is_file():
@@ -33,8 +34,9 @@ def read_plan(path: str | Path) -> Model:
     with h5py.File(path, "r") as hdf:
         if "Geometry/Cross Sections/Attributes" not in hdf:
             raise ValueError(f"{path.name}: no 1D cross-sections.")
-        if f"{_SERIES}/Cross Sections/Water Surface" not in hdf:
-            raise ValueError(f"{path.name}: no unsteady results (steady plans are not supported yet).")
+        steady = f"{_SERIES}/Cross Sections/Water Surface" not in hdf
+        if steady and f"{_STEADY}/Cross Sections/Water Surface" not in hdf:
+            raise ValueError(f"{path.name}: no results; compute the plan in HEC-RAS first.")
         units = "US" if "US" in text(hdf.attrs.get("Units System", b"SI")).upper() else "SI"
         scale = FOOT if units == "US" else 1.0
         sections = _sections(hdf, scale)
@@ -51,7 +53,7 @@ def read_plan(path: str | Path) -> Model:
             reaches=reaches,
             junctions=junctions,
             structures=structures,
-            results=_results(hdf, sections, scale),
+            results=_profiles(hdf, sections, scale) if steady else _results(hdf, sections, scale),
             notes=notes,
         )
 
@@ -202,21 +204,7 @@ def _structures(
 
 def _results(hdf: h5py.File, sections: list[Section], scale: float) -> Results:
     series = hdf[_SERIES]
-    names = (
-        read(series, "Cross Sections/Cross Section Attributes")
-        if "Cross Sections/Cross Section Attributes" in series
-        else read(hdf, "Geometry/Cross Sections/Attributes")
-    )
-    station = "Station" if "Station" in (names.dtype.names or ()) else "RS"
-    column = {(text(r["River"]), text(r["Reach"]), text(r[station])): i for i, r in enumerate(names)}
-    try:
-        order = [column[s.key] for s in sections]
-    except KeyError as error:
-        raise ValueError(f"No results for cross-section {error.args[0]}.") from error
-    stage = read(series, "Cross Sections/Water Surface")[:, order].astype(float) * scale
-    flow = read(series, "Cross Sections/Flow")[:, order].astype(float) * scale**3
-    if not (np.isfinite(stage).all() and np.isfinite(flow).all()):
-        raise ValueError("Results contain NaN or infinite values; the run probably failed.")
+    stage, flow = _values(hdf, series, "Cross Sections/Cross Section Attributes", sections, scale)
     stamps = read(series, "Time Date Stamp")
     return Results(
         time_s=read(series, "Time").astype(float) * 86400.0,  # HEC-RAS stores days
@@ -224,3 +212,29 @@ def _results(hdf: h5py.File, sections: list[Section], scale: float) -> Results:
         stage=stage,
         flow=flow,
     )
+
+
+def _profiles(hdf: h5py.File, sections: list[Section], scale: float) -> Results:
+    """Steady results: one row per profile, numbered in place of a time."""
+    block = hdf[_STEADY]
+    stage, flow = _values(hdf, block, "/Results/Steady/Output/Geometry Info/Cross Section Attributes", sections, scale)
+    names = [text(name) for name in read(block, "Profile Names")]
+    return Results(time_s=np.arange(len(names), dtype=float), start="", stage=stage, flow=flow, profiles=names)
+
+
+def _values(
+    hdf: h5py.File, block: h5py.Group, attributes: str, sections: list[Section], scale: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """Water surface and flow of a result block, with columns in the order of ``sections``."""
+    names = read(block, attributes) if attributes in block else read(hdf, "Geometry/Cross Sections/Attributes")
+    station = "Station" if "Station" in (names.dtype.names or ()) else "RS"
+    column = {(text(r["River"]), text(r["Reach"]), text(r[station])): i for i, r in enumerate(names)}
+    try:
+        order = [column[s.key] for s in sections]
+    except KeyError as error:
+        raise ValueError(f"No results for cross-section {error.args[0]}.") from error
+    stage = read(block, "Cross Sections/Water Surface")[:, order].astype(float) * scale
+    flow = read(block, "Cross Sections/Flow")[:, order].astype(float) * scale**3
+    if not (np.isfinite(stage).all() and np.isfinite(flow).all()):
+        raise ValueError("Results contain NaN or infinite values; the run probably failed.")
+    return stage, flow

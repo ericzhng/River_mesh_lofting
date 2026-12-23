@@ -12,7 +12,7 @@ from riverbake.hecras import read_plan
 from riverbake.model import Model
 
 DATA = Path(__file__).parent / "data"
-CASES = ["u06_junction", "c06_network", "u07_weir", "ex1_us", "demo_confluence"]
+CASES = ["u06_junction", "c06_network", "u07_weir", "ex1_us", "demo_confluence", "s06_steady"]
 
 
 @cache

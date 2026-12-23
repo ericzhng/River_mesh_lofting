@@ -223,8 +223,8 @@ func _key(code: Key) -> void:
 		KEY_2: rig.set_mode(CameraRig.Mode.FLY)
 		KEY_3: rig.set_mode(CameraRig.Mode.WALK)
 		KEY_SPACE: playback.playing = not playback.playing
-		KEY_COMMA: playback.speed = maxf(playback.speed / 2.0, 1.0)
-		KEY_PERIOD: playback.speed = minf(playback.speed * 2.0, 57600.0)
+		KEY_COMMA: playback.change_speed(0.5)
+		KEY_PERIOD: playback.change_speed(2.0)
 		KEY_BRACKETLEFT: playback.flow_speed = maxf(playback.flow_speed / 2.0, 0.125)
 		KEY_BRACKETRIGHT: playback.flow_speed = minf(playback.flow_speed * 2.0, 32.0)
 		KEY_MINUS: _set_exaggeration(rig.exaggeration / 1.5)

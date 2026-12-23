@@ -101,12 +101,17 @@ func setup(package: RiverPackage, playback: Playback, rig: CameraRig) -> void:
 func update(rig: CameraRig, color_mode: int) -> void:
 	_play.text = "Pause" if _playback.playing else "Play"
 	_slider.set_value_no_signal(_playback.time)
-	var hours := _playback.time / 3600.0
-	_clock.text = "start %s  +%.2f h" % [_package.manifest["start"], hours]
+	var speed_text := "hydrograph ×%.0f" % _playback.speed
+	if _package.profiles.is_empty():
+		_clock.text = "start %s  +%.2f h" % [_package.manifest["start"], _playback.time / 3600.0]
+	else:
+		var shown := int(_package.frame_of(_playback.time))
+		_clock.text = "profile %s  (%d of %d)" % [_package.profiles[shown], shown + 1, _package.n_times]
+		speed_text = "%s profiles per second" % _playback.speed
 	var lines := [
 		"%s   ·   %s" % [_package.manifest["name"], CameraRig.NAMES[rig.mode]],
-		"hydrograph ×%.0f   ripples and tracers ×%.2f   %d fps" % [
-				_playback.speed, _playback.flow_speed, Engine.get_frames_per_second()],
+		"%s   ripples and tracers ×%.2f   %d fps" % [
+				speed_text, _playback.flow_speed, Engine.get_frames_per_second()],
 	]
 	if rig.exaggeration != 1.0:
 		lines.append("VERTICAL EXAGGERATION ×%.1f" % rig.exaggeration)

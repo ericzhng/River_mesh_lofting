@@ -301,6 +301,7 @@ def write(model: Model, scene: Scene, path: str | Path) -> Path:
         "synthetic_layout": scene.placement.synthetic,
         "origin": [float(x0), float(y0), z0],
         "time_s": times.tolist(),
+        "profiles": model.results.profiles,
         "n_sections": len(model.sections),
         "meshes": mesh_names,
         "has_ground": scene.ground is not None,

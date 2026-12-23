@@ -10,6 +10,7 @@ var manifest: Dictionary
 var times: PackedFloat64Array
 var n_sections := 0
 var n_times := 0
+var profiles: Array = []  # names of steady profiles; empty for an unsteady run
 var results_a: PackedFloat32Array  # (time, section, 4): stage, flow, velocity, phi
 var results_b: PackedFloat32Array  # (time, section, 4): wet left, wet right, froude, top width
 var texture_a: ImageTexture
@@ -43,6 +44,7 @@ func _load(path: String) -> void:
 	times = PackedFloat64Array(manifest["time_s"])
 	n_sections = int(manifest["n_sections"])
 	n_times = times.size()
+	profiles = manifest.get("profiles", [])
 	results_a = _floats("results_a")
 	results_b = _floats("results_b")
 	texture_a = _texture(_bytes("results_a"), n_sections, n_times)
@@ -102,8 +104,10 @@ func _ground_mesh() -> ArrayMesh:
 	return mesh
 
 
-## Fractional row of the results at a model time [s].
+## Fractional row of the results at a model time [s]. Steady profiles are never blended.
 func frame_of(time: float) -> float:
+	if not profiles.is_empty():
+		return float(clampi(int(time), 0, n_times - 1))
 	if time <= times[0]:
 		return 0.0
 	if time >= times[n_times - 1]:

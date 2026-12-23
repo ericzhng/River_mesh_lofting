@@ -28,6 +28,8 @@ def test_every_survey_point_is_a_mesh_vertex(case: Case) -> None:
 
 def test_area_and_width_match_hec_ras_tables(case: Case) -> None:
     model, scene = case
+    if model.sections[0].property_table is None:
+        pytest.skip("HEC-RAS writes no property tables into steady plan files")
     for section, cols in zip(model.sections, scene.cols, strict=True):
         assert section.property_table is not None
         levels, areas, widths = section.property_table.T

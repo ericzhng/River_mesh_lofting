@@ -1,6 +1,6 @@
 # River Viewer
 
-A 3D view of a HEC-RAS 1D river network at true dimensions, with water level, depth and speed driven by the computed unsteady results. Fly over it, move freely, or walk along the channel.
+A 3D view of a HEC-RAS 1D river network at true dimensions, with water level, depth and speed driven by the computed results. Fly over it, move freely, or walk along the channel.
 
 ```
 model.p01.hdf  ──►  riverbake (Python)  ──►  model.river  ──►  River Viewer (Godot)
@@ -29,7 +29,7 @@ The viewer needs [Godot 4.8](https://godotengine.org/download) (standard build) 
 
 ## Convert a model
 
-Compute an **unsteady** plan in HEC-RAS, then:
+Compute an unsteady or steady plan in HEC-RAS, then:
 
 ```powershell
 .venv\Scripts\riverbake inspect model.p01.hdf          # what was read, and any problems
@@ -122,7 +122,8 @@ The tests use trimmed HEC-RAS results in `baker/tests/data/`. One test runs the 
 ## Limits
 
 - 1D networks only: 2D flow areas are not shown.
-- Unsteady plans only. Inline structures are drawn as plain blocks; lateral structures, bridges and culverts are not drawn.
+- A steady plan plays its profiles one at a time, without blending between them.
+- Inline structures are drawn as plain blocks; lateral structures, bridges and culverts are not drawn.
 - Tested with HEC-RAS 7.0.2 results.
 - At most 16,384 cross-sections and 16,384 time steps (longer runs are thinned).
 - If map coordinates do not agree with section widths or reach lengths, reaches are drawn straight from their lengths and the viewer says so.
