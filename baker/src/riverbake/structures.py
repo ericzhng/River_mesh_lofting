@@ -107,8 +107,12 @@ def _between(station: np.ndarray, low: np.ndarray, high: np.ndarray) -> BaseGeom
 
 
 def _stations(structure_station: np.ndarray, section: Section) -> np.ndarray:
-    """Every place where a profile or the bed below it bends."""
-    low, high = float(structure_station.min()), float(structure_station.max())
+    """Every place where a profile or the bed below it bends, between the ends of the section.
+
+    HEC-RAS profiles may run far past the section, to stations that only mean "on to the end".
+    """
+    low = max(float(structure_station.min()), float(section.station[0]))
+    high = max(low, min(float(structure_station.max()), float(section.station[-1])))
     inside = section.station[(section.station > low) & (section.station < high)]
     # Vertical walls in a section share a station; keep both sides of them.
     edges = np.concatenate([inside - 1e-3, inside + 1e-3])
@@ -220,7 +224,8 @@ def _inline(face: Face, structure: Structure) -> Solids:
 def _bridge(face: Face, structure: Structure) -> Solids:
     d0 = structure.distance
     d1 = d0 + max(structure.width, 0.5)
-    station = np.unique(np.concatenate([structure.station, structure.low_station]))
+    ends = face.sections[0].station[[0, -1]]
+    station = np.unique(np.clip(np.concatenate([structure.station, structure.low_station]), *ends))
     top = np.interp(station, structure.station, structure.elevation)
     low = np.interp(station, structure.low_station, structure.low_elevation)
     solids = [face.extrude(_between(station, low, np.maximum(top, low + 0.1)), d0, d1)]
