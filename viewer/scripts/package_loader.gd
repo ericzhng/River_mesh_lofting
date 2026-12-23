@@ -45,6 +45,7 @@ var water_faces: Array[ArrayMesh] = []  # where the land is cut across a river
 var solids: Dictionary = {}  # name -> ArrayMesh of a structure or gate
 var lanes_position: ImageTexture
 var lanes_data: ImageTexture
+var lanes_values: PackedFloat32Array  # (lane, sample, 4): what lanes_data holds
 var lane_count := 0
 var lane_samples := 0
 
@@ -150,6 +151,7 @@ func unpack() -> void:
 	if lane_count > 0:
 		lanes_position = _texture(_bytes("lanes_position"), lane_samples, lane_count)
 		lanes_data = _texture(_bytes("lanes_data"), lane_samples, lane_count)
+		lanes_values = _floats("lanes_data")
 	if _photo != null:
 		photo_texture = ImageTexture.create_from_image(_photo)
 		photo_mask_texture = ImageTexture.create_from_image(_photo_mask)

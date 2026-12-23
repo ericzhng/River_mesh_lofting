@@ -389,6 +389,10 @@ func _build_tracers(bounds: AABB) -> void:
 	var spacing := maxf(FINEST, drawn / ARROWS)
 	var still := _emit_arrows(tracer_process, ceili(longest / spacing) * 5 * routes, spacing, bounds)
 	still.set_shader_parameter("across", across)
+	var flags := repeated_samples(package.lanes_values, package.manifest["sections"], package.lane_samples, across,
+			routes)
+	var shared := Image.create_from_data(package.lane_samples, routes, false, Image.FORMAT_R8, flags)
+	still.set_shader_parameter("repeated", ImageTexture.create_from_image(shared))
 
 
 func _build_cell_tracers(bounds: AABB) -> void:
@@ -411,6 +415,26 @@ func _build_cell_tracers(bounds: AABB) -> void:
 	var columns := ceili(extent.x / spacing)
 	var still := _emit_arrows(cell_tracer_process, columns * ceili(extent.y / spacing), spacing, bounds)
 	still.set_shader_parameter("columns", columns)
+
+
+## (route, sample): 255 where a route runs along a reach that an earlier route passes. Below a junction the
+## routes run together, and their arrows would stand on top of each other.
+static func repeated_samples(lanes: PackedFloat32Array, sections: Array, samples: int, across: int,
+		routes: int) -> PackedByteArray:
+	var flags := PackedByteArray()
+	flags.resize(samples * routes)
+	var passed := {}  # reaches of the routes so far
+	for route in routes:
+		var first := (route * across + across / 2) * samples * 4  # the values of its middle lane
+		var here := {}
+		for i in samples:
+			var at := first + 4 * i  # section 0, section 1, weight of the second
+			var section := int(lanes[at + 1] if lanes[at + 2] > 0.5 else lanes[at])
+			var reach := int(sections[section]["reach_index"])
+			flags[route * samples + i] = 255 if passed.has(reach) else 0
+			here[reach] = true
+		passed.merge(here)
+	return flags
 
 
 ## Arrows are tracers that stay where they are: the same shader, told to stand still.

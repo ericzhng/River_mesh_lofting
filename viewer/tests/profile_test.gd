@@ -2,9 +2,9 @@
 # Copyright: (c) 2026 Hui Zhang. All rights reserved.
 # Date: 2026-12-23
 extends SceneTree
-## The long profile: godot --headless --script res://tests/profile_test.gd -- demo-confluence.river
+## The long profile and other things that follow the river through junctions: godot --headless --script res://tests/profile_test.gd -- demo-confluence.river
 
-const CHECKS := 8  # a script error skips checks without failing, so count them
+const CHECKS := 9  # a script error skips checks without failing, so count them
 
 var _main: Node
 var _failures := 0
@@ -68,9 +68,27 @@ func _run() -> void:
 	await _frames(3)
 	_check(profile.reach == reaches["Tributary"], "opening a section off the profile turns it there")
 
+	_arrows_once(package)
+
 	print("PROFILE %s: %d checks, %d failures" % ["ok" if _failures == 0 and _checks == CHECKS else "FAILED",
 			_checks, _failures])
 	quit(0 if _failures == 0 and _checks == CHECKS else 1)
+
+
+## Both routes run down the lower reach; only the first puts arrows there.
+func _arrows_once(package: RiverPackage) -> void:
+	var across := int(package.manifest["lanes"]["across"])
+	var samples := package.lane_samples
+	var routes := package.lane_count / across
+	var flags := RiverBuilder.repeated_samples(
+			package.lanes_values, package.manifest["sections"], samples, across, routes)
+	var counts := []
+	for route in routes:
+		counts.append(flags.slice(route * samples, (route + 1) * samples).count(255))
+	# The second route is the longer part of the way on the lower reach, and hidden just there, at its end.
+	_check(routes == 2 and counts[0] == 0 and counts[1] > 0.3 * samples and counts[1] < 0.9 * samples
+			and flags[2 * samples - 1] == 255 and flags[samples] == 0,
+			"arrows below a junction are drawn once: %s of %d" % [counts, samples])
 
 
 func _frames(count: int) -> void:

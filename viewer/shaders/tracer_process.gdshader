@@ -9,6 +9,7 @@ uniform sampler2D lane_lengths : filter_nearest, repeat_disable;
 uniform float step_seconds; // model seconds to move this frame
 uniform bool still = false; // arrows at fixed places along five lanes of each route, not drifting tracers
 uniform int across = 16; // lanes across each route
+uniform sampler2D repeated : filter_nearest, repeat_disable, hint_default_black; // (sample, route) already drawn
 uniform float spacing = 5.0; // between arrows along a lane [m]
 
 float rand(inout uint seed) {
@@ -60,7 +61,8 @@ void process() {
 
 	float fade = 0.0;
 	if (still) {
-		fade = wet && CUSTOM.y < 1.0 ? 1.0 : 0.0;
+		bool drawn = texelFetch(repeated, ivec2(int(s + 0.5), lane / across), 0).r > 0.5; // by another route
+		fade = wet && CUSTOM.y < 1.0 && !drawn ? 1.0 : 0.0;
 	} else {
 		CUSTOM.y += speed * step_seconds / texelFetch(lane_lengths, ivec2(lane, 0), 0).r;
 		CUSTOM.z += step_seconds;
