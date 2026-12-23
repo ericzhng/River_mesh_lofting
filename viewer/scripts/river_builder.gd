@@ -61,7 +61,7 @@ func build(river: RiverPackage) -> void:
 			_add_body(mesh)
 		var water := _instance(mesh, area_material if river.mesh_kinds[mesh_name] == "area" else water_material)
 		water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		water.custom_aabb = bounds
+		water.custom_aabb = _water_bounds(mesh)
 	if river.ground != null:
 		var material := ShaderMaterial.new()
 		material.shader = preload("res://shaders/ground.gdshader")
@@ -139,6 +139,17 @@ func _bounds() -> AABB:
 	var low := Vector3(lo[0], lo[1], lo[2])
 	var size := Vector3(hi[0], hi[1], hi[2]) - low
 	return AABB(low, size).grow(20.0)
+
+
+## Where the water of a mesh can be: over its plan, between its lowest ground and the highest level of the
+## run. The shader moves the vertices, so the mesh alone does not say.
+func _water_bounds(mesh: Mesh) -> AABB:
+	var box := mesh.get_aabb()
+	var low := minf(box.position.y, float(package.manifest["max"]["stage_low"])) - 0.5
+	var high := maxf(box.end.y, float(package.manifest["max"]["stage_high"])) + 0.5
+	box.position.y = low
+	box.size.y = high - low
+	return box
 
 
 func _instance(mesh: Mesh, material: Material) -> MeshInstance3D:
