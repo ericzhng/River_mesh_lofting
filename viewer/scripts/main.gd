@@ -26,6 +26,7 @@ func _ready() -> void:
 	_build_environment()
 	add_child(rig)
 	add_child(hud)
+	rig.clicked.connect(_on_clicked)
 	hud.open_requested.connect(func() -> void: _dialog.popup_centered_ratio(0.6))
 	hud.map_picked.connect(func(x: float, z: float) -> void: rig.jump_to(x, z))
 	_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
@@ -196,14 +197,18 @@ func _report_pixels() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if package == null:
 		return
-	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		var found := pick(event.position)
-		if found >= 0:
-			hud.probe.open(found)
-		else:
-			hud.probe.close()
-	elif event is InputEventKey and event.pressed and not event.echo:
+	if event is InputEventKey and event.pressed and not event.echo:
 		_key((event as InputEventKey).physical_keycode)
+
+
+func _on_clicked(at: Vector2) -> void:
+	if package == null:
+		return
+	var found := pick(at)
+	if found >= 0:
+		hud.probe.open(found)
+	else:
+		hud.probe.close()
 
 
 func _key(code: Key) -> void:
@@ -255,13 +260,10 @@ func pick(mouse: Vector2) -> int:
 				best = i
 	if best >= 0:
 		return best
-	var origin := camera.project_ray_origin(mouse) / scale_
-	var direction := (camera.project_ray_normal(mouse) / scale_).normalized()
-	var query := PhysicsRayQueryParameters3D.create(origin, origin + direction * camera.far)
-	var hit := get_world_3d().direct_space_state.intersect_ray(query)
-	if hit.is_empty():
+	var hit: Variant = rig.point_under(mouse)
+	if hit == null:
 		return -1
-	var at := Vector2(hit["position"].x, hit["position"].z)
+	var at := Vector2(hit.x, hit.z)
 	best_distance = INF
 	for i in sections.size():
 		var points: Array = sections[i]["points"]

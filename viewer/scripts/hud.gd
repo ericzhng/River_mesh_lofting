@@ -6,8 +6,8 @@ signal open_requested
 signal map_picked(x: float, z: float)
 
 const COLOR_MODES := ["realistic", "depth", "velocity", "water surface"]
-const HELP := """1 bird   2 fly   3 walk        right-drag look / orbit    middle-drag pan    wheel zoom or speed
-W A S D move    Q E down/up    Shift faster        left-click a cross-section for details
+const HELP := """left-drag rotate    right-drag or Shift-drag pan    wheel zoom    click a cross-section for details
+1 bird   2 fly   3 walk    W A S D move    Q E down/up    Shift faster    wheel while dragging: fly speed
 Space play/pause    , . hydrograph speed    [ ] ripple speed    - = vertical exaggeration
 C colour mode    X cross-sections    T tracers    G ground    R reset view    O open    H help"""
 
@@ -38,7 +38,7 @@ func _ready() -> void:
 		root.add_child(label)
 	info.position = Vector2(14, 10)
 	help.text = HELP
-	_anchor(help, Vector2(0, 1), Rect2(14, -138, 800, 84))
+	_anchor(help, Vector2(0, 1), Rect2(14, -140, 800, 86))
 	_anchor(map, Vector2(1, 0), Rect2(-314, 14, 300, 220))
 	_anchor(probe, Vector2(1, 1), Rect2(-474, -482, 460, 420))
 	_anchor(legend, Vector2(1, 0), Rect2(-314, 244, 300, 66))

@@ -53,9 +53,11 @@ godot --path viewer -- path\to\model.river
 | Input | Action |
 |---|---|
 | `1` `2` `3` | Bird, fly, walk |
-| Right drag / middle drag / wheel | Look or orbit / pan / zoom or speed |
-| `W` `A` `S` `D`, `Q` `E`, Shift | Move, down and up, faster |
+| Left drag | Rotate: orbit in bird view, look around in flight and walking |
+| Right drag, middle drag or Shift + left drag | Pan |
+| Wheel | Zoom toward the cursor. In flight or walking, while a button is held: speed |
 | Left click on a cross-section | Profile, water level, flow, velocity, hydrographs |
+| `W` `A` `S` `D`, `Q` `E`, Shift | Move, down and up, faster |
 | Click the overview map | Jump there |
 | Space, `,` `.` | Play or pause, hydrograph speed |
 | `[` `]` | Speed of ripples and tracers |

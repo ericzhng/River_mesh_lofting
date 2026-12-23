@@ -1,0 +1,175 @@
+extends SceneTree
+## Drive the viewer with mouse events: godot --headless --script res://tests/mouse_test.gd -- file
+
+const NEAR := 2.0  # [px]
+const CHECKS := 27  # a script error skips checks without failing, so count them
+
+var _main: Node
+var _rig: CameraRig
+var _clicks := 0
+var _failures := 0
+var _checks := 0
+
+
+func _init() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
+	root.size = Vector2i(1920, 1080)
+	_main = load("res://scenes/main.tscn").instantiate()
+	root.add_child(_main)
+	for i in 5:
+		await physics_frame
+	_rig = _main.rig
+	_rig.clicked.connect(func(_at: Vector2) -> void: _clicks += 1)
+	_bird_view()
+	_main._set_exaggeration(3.0)
+	_pan_keeps_hold("exaggerated pan")
+	_main._set_exaggeration(1.0)
+	_flight()
+	_walking()
+	var passed := _failures == 0 and _checks == CHECKS
+	print("MOUSE ok" if passed else "MOUSE %d failures in %d of %d checks" % [_failures, _checks, CHECKS])
+	quit(0 if passed else 1)
+
+
+## Bird view of the middle cross-section, so that there is ground under the screen centre.
+func _aim() -> void:
+	var sections: Array = _main.package.manifest["sections"]
+	var points: Array = sections[sections.size() / 2]["points"]
+	var middle: Array = points[points.size() / 2]
+	_rig.frame_model(_main.builder._bounds())
+	_rig.target = Vector3(middle[0], middle[1], middle[2])
+	_rig.distance = 80.0
+	_rig._apply()
+
+
+func _bird_view() -> void:
+	var centre := Vector2(root.get_visible_rect().size) / 2.0
+	_pan_keeps_hold("right-drag pan")
+	_pan_keeps_hold("middle-drag pan", MOUSE_BUTTON_MIDDLE)
+	_pan_keeps_hold("shift-drag pan", MOUSE_BUTTON_LEFT, true)
+
+	_aim()
+	var at := centre + Vector2(180, 60)
+	var held: Vector3 = _rig.point_under(at)
+	var before := _rig.distance
+	_wheel(at, MOUSE_BUTTON_WHEEL_UP, 3)
+	_check(_rig.distance < before * 0.7, "wheel up zooms in")
+	_check(_on_screen(held).distance_to(at) < NEAR, "zoom in keeps the point under the cursor")
+	_wheel(at, MOUSE_BUTTON_WHEEL_DOWN, 3)
+	_check(absf(_rig.distance - before) < 0.01 * before, "wheel down zooms back out")
+	_check(_on_screen(held).distance_to(at) < NEAR, "zoom out keeps the point under the cursor")
+
+	_aim()
+	var pivot: Vector3 = _rig.point_under(centre)
+	var yaw := _rig.yaw
+	var pitch := _rig.pitch
+	_drag(centre + Vector2(-100, 50), Vector2(200, 60), MOUSE_BUTTON_LEFT)
+	_check(is_equal_approx(_rig.yaw, yaw + 200 * CameraRig.TURN), "left-drag turns the view")
+	_check(_rig.pitch < pitch, "dragging down looks from higher up")
+	_check(_on_screen(pivot).distance_to(centre) < NEAR, "the view orbits the screen centre")
+
+	var camera := _rig.camera.transform
+	_clicks = 0
+	_drag(centre, Vector2(2, 1), MOUSE_BUTTON_LEFT)
+	_check(_clicks == 1 and _rig.camera.transform.is_equal_approx(camera), "a click does not move")
+	_drag(centre, Vector2(40, 0), MOUSE_BUTTON_LEFT)
+	_check(_clicks == 1, "a drag is not a click")
+
+	_aim()
+	_main.hud.probe.close()
+	_drag(centre, Vector2.ZERO, MOUSE_BUTTON_LEFT)
+	_check(_main.hud.probe.visible, "clicking a cross-section opens it")
+
+	var over_map: Vector2 = _main.hud.map.get_global_rect().get_center()
+	_pan_keeps_hold("a pan that ends on the map panel", MOUSE_BUTTON_RIGHT, false, over_map - centre)
+
+
+func _flight() -> void:
+	_aim()
+	_rig.set_mode(CameraRig.Mode.FLY)
+	var at := Vector2(root.get_visible_rect().size) / 2.0 + Vector2(120, 90)
+	var held: Vector3 = _rig.point_under(at)
+	var away := _rig.eye.distance_to(held)
+	_wheel(at, MOUSE_BUTTON_WHEEL_UP, 2)
+	_check(_rig.eye.distance_to(held) < away, "wheel moves toward the cursor in flight")
+	_check(_on_screen(held).distance_to(at) < NEAR, "flight zoom keeps the point under the cursor")
+	var eye := _rig.eye
+	var yaw := _rig.yaw
+	_drag(at, Vector2(-150, -30), MOUSE_BUTTON_LEFT)
+	_check(_rig.eye.is_equal_approx(eye) and _rig.yaw < yaw, "left-drag looks around in flight")
+	yaw = _rig.yaw
+	_drag(at, Vector2(100, 40), MOUSE_BUTTON_RIGHT)
+	_check(not _rig.eye.is_equal_approx(eye) and is_equal_approx(_rig.yaw, yaw), "right-drag pans in flight")
+	var speed := _rig.fly_speed
+	_button(at, MOUSE_BUTTON_LEFT, true)
+	_wheel(at, MOUSE_BUTTON_WHEEL_UP, 1)
+	_button(at, MOUSE_BUTTON_LEFT, false)
+	_check(_rig.fly_speed > speed, "wheel with a button held sets the speed")
+
+
+func _walking() -> void:
+	_aim()
+	_rig.set_mode(CameraRig.Mode.WALK)
+	var at := Vector2(root.get_visible_rect().size) / 2.0 + Vector2(0, 200)
+	var eye := _rig.eye
+	_drag(at, Vector2(80, 80), MOUSE_BUTTON_RIGHT)
+	_check(_rig.eye.distance_to(eye) > 0.01 and is_equal_approx(_rig.eye.y, eye.y), "walking pan is level")
+	eye = _rig.eye
+	_wheel(at, MOUSE_BUTTON_WHEEL_UP, 1)
+	_check(_rig.eye.distance_to(eye) > 0.01 and is_equal_approx(_rig.eye.y, eye.y), "walking zoom is level")
+
+
+func _pan_keeps_hold(
+		what: String, button := MOUSE_BUTTON_RIGHT, shift := false, move := Vector2(150, 80)) -> void:
+	_aim()
+	var from := Vector2(root.get_visible_rect().size) / 2.0
+	var held: Vector3 = _rig.point_under(from)
+	var heading := Vector2(_rig.yaw, _rig.pitch)
+	_drag(from, move, button, shift)
+	_check(_on_screen(held).distance_to(from + move) < NEAR, what + " keeps hold of the point")
+	_check(Vector2(_rig.yaw, _rig.pitch) == heading, what + " does not rotate")
+
+
+func _on_screen(point: Vector3) -> Vector2:
+	return _rig.camera.unproject_position(point)
+
+
+func _drag(from: Vector2, move: Vector2, button: MouseButton, shift := false) -> void:
+	_button(from, button, true, shift)
+	var at := from
+	for i in 5:
+		var motion := InputEventMouseMotion.new()
+		at += move / 5.0
+		motion.position = at
+		motion.global_position = at
+		motion.relative = move / 5.0
+		motion.button_mask = (1 << (button - 1)) as MouseButtonMask
+		motion.shift_pressed = shift
+		root.push_input(motion, true)
+	_button(at, button, false, shift)
+
+
+func _wheel(at: Vector2, button: MouseButton, notches: int) -> void:
+	for i in notches:
+		_button(at, button, true)
+		_button(at, button, false)
+
+
+func _button(at: Vector2, button: MouseButton, pressed: bool, shift := false) -> void:
+	var event := InputEventMouseButton.new()
+	event.position = at
+	event.global_position = at
+	event.button_index = button
+	event.pressed = pressed
+	event.shift_pressed = shift
+	root.push_input(event, true)
+
+
+func _check(passed: bool, what: String) -> void:
+	_checks += 1
+	print("  %s  %s" % ["pass" if passed else "FAIL", what])
+	if not passed:
+		_failures += 1

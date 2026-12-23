@@ -61,6 +61,13 @@ def test_command_line_reports_errors(tmp_path: Path) -> None:
 
 
 @pytest.mark.skipif(not GODOT.is_file(), reason="Godot not installed")
+def test_viewer_mouse_controls(baked: Path) -> None:
+    command = [str(GODOT), "--headless", "--path", str(VIEWER), "--script", "res://tests/mouse_test.gd"]
+    run = subprocess.run([*command, "--", str(baked)], capture_output=True, text=True, timeout=90, check=False)
+    assert run.returncode == 0 and "MOUSE ok" in run.stdout, run.stdout + run.stderr
+
+
+@pytest.mark.skipif(not GODOT.is_file(), reason="Godot not installed")
 def test_viewer_probe_values_equal_hec_ras(baked: Path) -> None:
     model, _ = load("u06_junction")
     picks = [(0, 0), (12, 24), (30, 57), (42, 144)]
