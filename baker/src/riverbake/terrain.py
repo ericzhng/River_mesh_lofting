@@ -8,6 +8,19 @@ import numpy as np
 from scipy.ndimage import map_coordinates
 
 
+def same_projection(ours: str, theirs: str) -> bool:
+    """Whether two projections given as WKT are the same; True when either side does not say."""
+    if not ours or not theirs:
+        return True
+    from rasterio.crs import CRS
+
+    a, b = CRS.from_wkt(ours), CRS.from_wkt(theirs)
+    if a == b:
+        return True
+    # HEC-RAS writes ESRI-style WKT, which can differ in names only.
+    return a.to_epsg() is not None and a.to_epsg() == b.to_epsg()
+
+
 class Terrain:
     """A north-up elevation raster, sampled in the metric map coordinates of the model."""
 
@@ -39,15 +52,7 @@ class Terrain:
 
     def same_projection(self, wkt: str) -> bool:
         """Whether the raster is in the projection given as WKT; True when either side does not say."""
-        if not wkt or not self.wkt:
-            return True
-        from rasterio.crs import CRS
-
-        ours, theirs = CRS.from_wkt(self.wkt), CRS.from_wkt(wkt)
-        if ours == theirs:
-            return True
-        # HEC-RAS writes ESRI-style WKT, which can differ in names only.
-        return ours.to_epsg() is not None and ours.to_epsg() == theirs.to_epsg()
+        return same_projection(self.wkt, wkt)
 
     def sample(self, xy: np.ndarray, spacing: float) -> np.ndarray:
         """Bilinear elevations at map points.
