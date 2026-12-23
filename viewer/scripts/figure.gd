@@ -31,7 +31,6 @@ func show_marks(title: String, lines: PackedStringArray, bands: ColorMap, north:
 	_north = north
 	legend.visible = bands != null
 	if bands != null:
-		legend.size.x = 138.0
 		legend.show_scale(bands)
 		legend.position = Vector2(size.x - MARGIN - legend.size.x, MARGIN)
 	scale_bar.units = units
