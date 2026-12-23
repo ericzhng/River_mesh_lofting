@@ -186,3 +186,4 @@ class Model:
     results: Results
     notes: list[str] = field(default_factory=list)  # things the user should know about
     areas: list[Area] = field(default_factory=list)
+    plan: str = ""  # HEC-RAS's short name of the plan, which tells plans of one project apart

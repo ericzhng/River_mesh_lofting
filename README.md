@@ -40,7 +40,7 @@ Compute an unsteady or steady plan in HEC-RAS, then:
 |---|---|
 | `--ds`, `--dn` | Mesh spacing along and across a 1D river [m]; chosen from the channel width by default |
 | `--interp pchip` | Smoother bed between sections; default is linear, like HEC-RAS |
-| `--compare` | A second computed plan of the same river, for before-and-after studies: adds a "water level change" colour mode (its level minus this plan's) and its level in the section panel |
+| `--compare` | A second computed plan of the same river, for before-and-after studies: adds a "water level change" colour mode (its level minus this plan's) and its level in the section panel. A plan of the same project is labelled with its short ID |
 | `--terrain` | Terrain raster (`.tif` or `.vrt`, such as the one HEC-RAS uses) for the ground beside the channel and inside 2D cells, in the project's coordinates and units |
 | `--apron` | Width of the ground drawn beyond the sections [m]; `0` for none |
 | `--image` | Aerial photo to lay over the land: a north-up GeoTIFF or VRT (or an image with a world file) with 8-bit colour, in the project's coordinates. Stored with up to 8,192 pixels a side |

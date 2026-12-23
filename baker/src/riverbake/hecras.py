@@ -54,6 +54,8 @@ def read_plan(path: str | Path) -> Model:
             results = _profiles(hdf, sections, scale) if steady else _results(hdf, sections, scale, notes)
         else:
             results = _clock(hdf[_SERIES])
+        information = hdf.get("Plan Data/Plan Information")
+        plan = "" if information is None else text(information.attrs.get("Plan ShortID", b""))
         return Model(
             name=path.name.split(".")[0],
             units=units,
@@ -65,6 +67,7 @@ def read_plan(path: str | Path) -> Model:
             results=results,
             notes=notes,
             areas=areas,
+            plan=plan,
         )
 
 

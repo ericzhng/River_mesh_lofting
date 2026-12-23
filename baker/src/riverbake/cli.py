@@ -51,6 +51,15 @@ def summary(model: Model) -> str:
     return "\n".join(lines)
 
 
+def _compared_name(base: Path, other: Path, base_plan: str, other_plan: str) -> str:
+    """What to call the compared plan when its files have the model's name, as plans of one project do."""
+    if other_plan and other_plan != base_plan:
+        return other_plan
+    if len(other.suffixes) > 1 and other.suffixes[:1] != base.suffixes[:1]:
+        return other.suffixes[0].lstrip(".")  # p02
+    return other.parent.name or other.name
+
+
 def main(argv: list[str] | None = None) -> int:
     """Entry point."""
     parser = argparse.ArgumentParser(prog="riverbake", description=__doc__)
@@ -78,8 +87,8 @@ def main(argv: list[str] | None = None) -> int:
         options = package.Options(args.ds, args.dn, args.interp, args.apron, args.terrain, args.image)
         scene = package.build_scene(model, options)
         other = read_plan(args.compare) if args.compare else None
-        if other is not None and args.compare.name == args.plan.name:
-            other.name = str(args.compare.parent.name or args.compare.name)
+        if other is not None and other.name == model.name:
+            other.name = _compared_name(args.plan, args.compare, model.plan, other.plan)
         out = package.write(model, scene, args.output or Path(f"{model.name}.river"), other)
     except (FileNotFoundError, ValueError, KeyError, OSError) as error:
         logger.error("error: %s", error)
