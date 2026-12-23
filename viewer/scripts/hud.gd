@@ -9,7 +9,7 @@ const HELP := """left-drag rotate    right-drag or Shift-drag pan    wheel zoom 
 1 bird   2 fly   3 walk   4 map    W A S D move    Q E down/up    Shift faster    wheel while dragging: fly speed
 Space play/pause    , . hydrograph speed    [ ] ripple speed    - = vertical exaggeration
 C colour mode    X cross-sections and cells    T streaks, arrows    G ground    R reset view    O open    H help
-F long profile    P maximum flood    L quality    M water clear to muddy    ; ' turn the sun (with Shift: lower, higher)"""
+V save view    I picture    F long profile    P maximum flood    L quality    M water clear to muddy    ; ' turn the sun (with Shift: lower, higher)"""
 
 var units := Units.new()
 var toolbar := Toolbar.new()
@@ -27,6 +27,7 @@ var scale_bar := ScaleBar.new()  # in the map view
 var _root := Control.new()
 var _notes_text := Label.new()
 var _help_wanted := false
+var _hidden: Array[Control] = []  # while a picture or video is made
 var _loading := PanelContainer.new()
 var _loading_label := Label.new()
 var _loading_bar := ProgressBar.new()
@@ -176,6 +177,33 @@ func show_loading(text: String, share: float) -> void:
 	_loading.visible = true
 
 
+## Put all but the progress bar away while a picture or a video is made, and back.
+func set_busy(on: bool) -> void:
+	if on:
+		_hidden.clear()
+		for child: Control in _root.get_children():
+			if child != _loading and child.visible:
+				child.visible = false
+				_hidden.append(child)
+		return
+	for child in _hidden:
+		child.visible = true
+	_hidden.clear()
+	_loading.visible = false
+
+
+## The moment shown: date and time, the profile, or the maximum.
+static func moment(package: RiverPackage, playback: Playback) -> String:
+	if package.maximum:
+		return "maximum of the run"
+	if not package.profiles.is_empty():
+		var shown := int(package.frame_of(playback.time))
+		return "profile %s  (%d of %d)" % [package.profiles[shown], shown + 1, package.n_times]
+	var since := playback.time - playback.start
+	var date := Units.date_time(package.manifest["start"], since)
+	return "%s   +%.2f h" % [date, since / 3600.0] if date else "+%.2f h" % (since / 3600.0)
+
+
 func loading_text() -> String:
 	return _loading_label.text
 
@@ -220,15 +248,8 @@ func update(rig: CameraRig, color_mode: int) -> void:
 	_play.text = "Pause" if _playback.playing else "Play"
 	_slider.set_value_no_signal(_playback.time)
 	var speed_text := "hydrograph ×%.0f" % _playback.speed
-	if _package.maximum:
-		_clock.text = "maximum of the run"
-	elif _package.profiles.is_empty():
-		var since := _playback.time - _playback.start
-		var date := Units.date_time(_package.manifest["start"], since)
-		_clock.text = "%s   +%.2f h" % [date, since / 3600.0] if date else "+%.2f h" % (since / 3600.0)
-	else:
-		var shown := int(_package.frame_of(_playback.time))
-		_clock.text = "profile %s  (%d of %d)" % [_package.profiles[shown], shown + 1, _package.n_times]
+	_clock.text = moment(_package, _playback)
+	if not _package.maximum and not _package.profiles.is_empty():
 		speed_text = "%s profiles per second" % _playback.speed
 	var lines := [
 		"%s   ·   %s" % [_package.manifest["name"], CameraRig.NAMES[rig.mode]],

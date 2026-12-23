@@ -23,7 +23,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from conftest import load
-from test_package import GODOT, VIEWER
+from test_package import GODOT, VIEWER, check_avi
 
 from riverbake import package
 
@@ -230,3 +230,50 @@ def test_flow_arrows_are_drawn_on_the_water(name: str, look: str, tmp_path: Path
         assert not [line for line in output.splitlines() if "ERROR" in line], output
         white[kind] = int((_picture(shot).min(axis=-1) > 235).sum())
     assert white["arrows"] > 100 and white["0"] < 10, white
+
+
+@needs_window
+def test_pictures_and_video_from_the_running_app(tmp_path: Path) -> None:
+    model, scene = load("demo_confluence")
+    baked = package.write(copy.deepcopy(model), scene, tmp_path / "demo.river")
+    command = [str(GODOT), "--path", str(VIEWER), "--script", "res://tests/export_test.gd", "--"]
+    outputs = [str(tmp_path / name) for name in ("picture.png", "video.avi", "window.png")]
+    run = subprocess.run([*command, *outputs, str(baked)], capture_output=True, text=True, timeout=120, check=False)
+    assert run.returncode == 0 and "EXPORT ok" in run.stdout, run.stdout + run.stderr
+    assert not [line for line in (run.stdout + run.stderr).splitlines() if "ERROR" in line], run.stdout + run.stderr
+
+
+@needs_window
+def test_map_picture_and_tour_from_the_command_line(tmp_path: Path) -> None:
+    model, scene = load("demo_confluence")
+    baked = package.write(copy.deepcopy(model), scene, tmp_path / "demo.river")
+    width, height = 3000, 1688  # more than the window, and no multiple of it
+    figure = tmp_path / "map.png"
+    output = _run(str(baked), "--mode", "map", "--color", "1", "--figure", str(figure), "--size", f"{width}x{height}")
+    assert figure.is_file(), output
+    picture = _picture(figure)
+    assert picture.shape[:2] == (height, width)
+
+    # The scale bar, bottom left: as long as its label says. It is light and black quarters on a dark panel.
+    per_pixel = float(output.split("(map: ")[1].split(" m per pixel")[0])
+    factor = height / 1080
+    row = picture[round((1080 - 24 - 40 + 27.5) * factor)]
+    bar = (row.min(axis=-1) > 200) | (row.max(axis=-1) < 20)
+    start = round((24 + 12) * factor) + 1
+    assert bar[start]
+    end = start + int(np.argmin(bar[start:]))
+    metres = (end - start + 1) * per_pixel
+    nice = [f * 10**k for k in range(5) for f in (1, 2, 5)]
+    assert min(abs(metres - n) for n in nice) <= 2 * per_pixel, metres
+
+    camera = {"mode": "bird", "target": [0, 10, 0], "distance": 900, "yaw": 0, "pitch": -0.8, "exaggeration": 1}
+    views = [
+        {"name": "far", "camera": camera, "time": 0},
+        {"name": "near", "camera": {**camera, "distance": 200}, "time": 3600},
+    ]
+    (tmp_path / "demo.views.json").write_text(json.dumps({"views": views}), encoding="utf-8")
+    video = tmp_path / "tour.avi"
+    output = _run(str(baked), "--tour", str(video), "--size", "320x180", "--seconds", "1")
+    assert video.is_file(), output
+    check_avi(video, 320, 180, 120)  # 1.5 s at each of two views and 1 s between, at 30 a second
+    assert not [line for line in output.splitlines() if "ERROR" in line], output

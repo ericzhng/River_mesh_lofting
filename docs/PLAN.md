@@ -97,7 +97,8 @@ JSON manifest plus float32, int32 and uint16 arrays; its format number is 3.
 - `compare.py`: the water level difference from a second plan, shown as a colour mode.
 
 ### 7. Viewer
-- Bird, fly and walk cameras, mouse rotate, pan and zoom, overview map.
+- Bird, fly, walk and map cameras, mouse rotate, pan and zoom, overview map. The map view is
+  orthographic with north up, so its scale bar is exact.
 - Two clocks: the hydrograph plays fast, ripples and tracers move at true speed.
 - Panels for a cross-section or a 2D cell with hydrographs; colour modes realistic, depth, velocity,
   water surface and level change.
@@ -117,6 +118,12 @@ JSON manifest plus float32, int32 and uint16 arrays; its format number is 3.
   of each route or on a lattice over 2D cells; `arrow_draw.gdshader` leaves arrows out by distance.
 - `toolbar.gd` fills its menus from the app's state when they open; `ui_theme.gd` holds the one look
   and how much the controls are enlarged.
+- Pictures and video frames are drawn in a `SubViewport` of the asked size that shares the scene
+  (`export.gd`), with `figure.gd` for title, legend, north arrow and scale bar. A video is drawn frame by
+  frame in the running app: the tracers take their step from the app, so one drawn frame is one video
+  frame however long it takes. Godot's movie maker was tried and records only the project's 1920×1080.
+- `tour.gd` flies between saved views; `video_file.gd` pipes frames to ffmpeg, or writes motion JPEG AVI
+  itself.
 
 ## Verification
 
@@ -144,7 +151,7 @@ before and after each step.
   quality at 1080p takes at most 1.47 ms per frame on the fixed views (target 1.5 ms); High at
   2560×1440 runs at 194 frames per second or more, the 100,000-cell model included.
 - [x] 5. Reading values: one colour table, maximum flood, long profile, arrows, date and time, toolbar.
-- [ ] 6. Saved views, map view, pictures up to 8K with title and scale bar, videos.
+- [x] 6. Saved views, map view, pictures up to 8K with title and scale bar, videos.
 - [ ] 7. Ray tracing trial: ray-traced reflections, kept only if preferred and fast enough.
 
 ## Limits
@@ -172,6 +179,11 @@ Testing:
 - Water reflections show only what is in the picture: a bank outside it, or hidden behind something,
   is mirrored as sky.
 
+Pictures and videos:
+- Cross-section lines and cell outlines stay one pixel wide, thin in large pictures.
+- A view cannot be edited: save it again under the same name. The flight takes the views in the order
+  they were first saved.
+
 ## Next
 
 Open gaps against the first plan:
@@ -181,8 +193,8 @@ Open gaps against the first plan:
 Ideas from the code review, not started:
 - [x] Long profile panel along a reach.
 - [x] Colour mode for the maximum flood extent and depth.
-- [ ] Video export.
-- [ ] Saved views.
+- [x] Video export.
+- [x] Saved views.
 
 To check on real data:
 - [ ] Push and see the GitHub workflow pass.

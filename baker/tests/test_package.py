@@ -88,6 +88,35 @@ def test_viewer_toolbar_menus_do_what_they_say(tmp_path: Path) -> None:
 
 
 @pytest.mark.skipif(not GODOT.is_file(), reason="Godot not installed")
+def test_viewer_saved_views_flight_and_video_writer(tmp_path: Path) -> None:
+    model, scene = load("demo_confluence")
+    demo = package.write(copy.deepcopy(model), scene, tmp_path / "demo.river")
+    video = tmp_path / "written.avi"
+    command = [str(GODOT), "--headless", "--path", str(VIEWER), "--script", "res://tests/views_test.gd"]
+    run = subprocess.run(
+        [*command, "--", str(video), str(demo)], capture_output=True, text=True, timeout=90, check=False
+    )
+    assert run.returncode == 0 and "VIEWS ok" in run.stdout, run.stdout + run.stderr
+    check_avi(video, 64, 48, 5)
+
+
+def check_avi(path: Path, width: int, height: int, frames: int) -> None:
+    """The headers and the index of a motion JPEG file agree with its contents."""
+    data = path.read_bytes()
+    word = lambda at: int.from_bytes(data[at : at + 4], "little")  # noqa: E731
+    assert data[:4] == b"RIFF" and data[8:12] == b"AVI " and word(4) == len(data) - 8
+    assert (word(48), word(64), word(68), word(140)) == (frames, width, height, frames)
+    index = data.rindex(b"idx1")
+    assert word(index + 4) == 16 * frames
+    movi = data.index(b"movi")
+    for i in range(frames):
+        entry = index + 8 + 16 * i
+        start, length = movi + word(entry + 8), word(entry + 12)
+        assert data[start : start + 4] == b"00dc" and word(start + 4) == length
+        assert data[start + 8 : start + 10] == b"\xff\xd8"  # a JPEG picture
+
+
+@pytest.mark.skipif(not GODOT.is_file(), reason="Godot not installed")
 def test_viewer_probe_values_equal_hec_ras(baked: Path) -> None:
     model, _ = load("u06_junction")
     picks = [(0, 0), (12, 24), (30, 57), (42, 144)]

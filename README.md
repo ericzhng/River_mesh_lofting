@@ -73,6 +73,7 @@ Buttons along the top open a package and hold the view, colour, layer and settin
 | `C` | Colour: realistic, depth, velocity, water surface, and water level change when baked with `--compare` |
 | `X` `T` `G` | Cross-sections and cell outlines; flow as streaks, arrows or not at all; ground |
 | `-` `=` | Vertical exaggeration (1 = true scale) |
+| `V` `I` | Save this view; save a picture |
 | `L` | Quality: low, medium, high |
 | `;` `'` | Turn the sun; with Shift, lower and higher |
 | `R`, `O`, `H` | Reset view, open, key help |
@@ -85,7 +86,24 @@ The maximum view (`P`) shows depth, water level and, with `--compare`, the chang
 
 The clock shows the date and time of the simulation and the hours since its start. The hydrograph plays fast (the HUD shows the factor) while ripples and tracers move at true speed. Tracers are drawn as short streaks along the flow, longer where the water is faster. For figures, `T` shows arrows instead: they stand at fixed places, point with the flow, grow with its speed and thin out as you zoom out.
 
-For scripted pictures and timing, after `--`: `--shot out.png`, `--time <seconds>`, `--look x,z,distance,heading,pitch`, `--cam x,y,z,heading,pitch`, `--mode bird|fly|walk|map`, `--color 0..4`, `--limit <top of the colour scale>`, `--maximum`, `--long-profile`, `--probe <section>`, `--cell <number>`, `--overlay`, `--exaggeration <n>`, `--ground 0`, `--tracers 0|arrows`, `--hud 0`, `--quality low|medium|high`, `--sun <heading>,<height>` [deg], `--water clear|natural|silty|muddy`, `--size <width>x<height>` (default 1920x1080), and `--bench <frames>`, which prints frames per second, graphics time per frame, load time and memory.
+### Saved views, pictures and videos
+
+"Views" keeps the camera, time, colours, layers, water and sun under a name, in `<package>.views.json` beside the package, and goes back to them.
+
+"Picture…" saves a PNG of the size you choose, up to 7680 × 4320 (3840 wide at low quality), whatever the size of the screen. It carries the title, date and time, the legend of a data view, a north arrow and, in the map view, a scale bar; all of these can be left off.
+
+"Video…" records a flight through the saved views in their order: it rests at each, then turns and zooms to the next while the flood runs from the one's time to the other's. With fewer than two saved views the whole run plays from one viewpoint. Frames are drawn one at a time, so the video is smooth at any size and quality level; Esc stops and keeps what was recorded. MP4 needs [ffmpeg](https://ffmpeg.org) on the PATH; without it the video is AVI, at most 4 GB.
+
+The same from the command line, after `--`: `--figure out.png` or `--tour out.mp4`, with `--size <width>x<height>` (default 1920x1080), `--title <text>`, `--seconds <from one view to the next>` and `--hud 0` for the bare picture; the app closes when it is done. In the map view it prints the metres per pixel.
+
+```powershell
+RiverViewer.exe -- model.river --mode map --color 1 --figure depth.png --size 3840x2160
+RiverViewer.exe -- model.river --tour flight.mp4
+```
+
+### Options
+
+For scripted pictures and timing, after `--`: `--shot out.png`, `--time <seconds>`, `--look x,z,distance,heading,pitch`, `--cam x,y,z,heading,pitch`, `--mode bird|fly|walk|map`, `--view <name of a saved view>`, `--color 0..4`, `--limit <top of the colour scale>`, `--maximum`, `--long-profile`, `--probe <section>`, `--cell <number>`, `--overlay`, `--exaggeration <n>`, `--ground 0`, `--tracers 0|arrows`, `--hud 0`, `--quality low|medium|high`, `--sun <heading>,<height>` [deg], `--water clear|natural|silty|muddy`, `--size <width>x<height>` (default 1920x1080), and `--bench <frames>`, which prints frames per second, graphics time per frame, load time and memory.
 
 ## Demo
 

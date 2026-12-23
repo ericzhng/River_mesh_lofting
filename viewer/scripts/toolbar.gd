@@ -7,7 +7,7 @@ extends HBoxContainer
 
 signal chosen(action: StringName, value: int)
 
-const MENUS: Array[String] = ["View", "Colours", "Layers", "Settings"]
+const MENUS: Array[String] = ["View", "Colours", "Layers", "Settings", "Views"]
 
 var state: Callable  # returns a Dictionary of what is in use; see main.gd
 var menus := {}  # title -> PopupMenu
@@ -26,6 +26,8 @@ func _init() -> void:
 		popup.about_to_popup.connect(fill.bind(title))
 		popup.index_pressed.connect(func(index: int) -> void: press(title, index))
 		menus[title] = popup
+	_button("Picture…", &"picture")
+	_button("Video…", &"video")
 	notes = _button("Notes", &"notes")
 	_button("Keys", &"help")
 
@@ -76,6 +78,16 @@ func fill(title: String) -> void:
 			for entry: Array in [["Streaks", RiverBuilder.STREAKS], ["Arrows", RiverBuilder.ARROWS_SHOWN],
 					["Not shown", RiverBuilder.NO_TRACERS]]:
 				_radio(menu, entry[0], &"flow", entry[1], now["flow"] == entry[1])
+		"Views":
+			_item(menu, "Save this view…   V", &"save_view")
+			var saved: PackedStringArray = now["views"]
+			if not saved.is_empty():
+				menu.add_separator("Go to")
+				for i in saved.size():
+					_item(menu, saved[i], &"go_view", true, i)
+				menu.add_separator("Remove")
+				for i in saved.size():
+					_item(menu, "Remove %s" % saved[i], &"remove_view", true, i)
 		"Settings":
 			menu.add_separator("Quality   L")
 			for i in Scenery.NAMES.size():
