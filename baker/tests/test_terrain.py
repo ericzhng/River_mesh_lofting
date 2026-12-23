@@ -15,7 +15,7 @@ from scipy.spatial import cKDTree
 from riverbake import package
 from riverbake.hecras import read_plan
 from riverbake.junction import footprint
-from riverbake.terrain import Terrain
+from riverbake.terrain import Terrain, same_projection
 
 rasterio = pytest.importorskip("rasterio")
 
@@ -152,3 +152,22 @@ def test_terrain_elsewhere_or_without_map_coordinates_is_ignored(tmp_path: Path)
         model = read_plan(DATA / f"{fixture}.p01.hdf")
         package.build_scene(model, package.Options(terrain=far))
         assert any(reason in note for note in model.notes), model.notes
+
+
+# Indiana East in US feet, as HEC-RAS writes it (ESRI names, no EPSG code, exact thirds of a metre).
+ESRI_WKT = (
+    'PROJCS["NAD_1983_StatePlane_Indiana_East_FIPS_1301_Feet",GEOGCS["GCS_North_American_1983",'
+    'DATUM["D_North_American_1983",SPHEROID["GRS_1980",6378137.0,298.257222101]],PRIMEM["Greenwich",0.0],'
+    'UNIT["Degree",0.0174532925199433]],PROJECTION["Transverse_Mercator"],'
+    'PARAMETER["False_Easting",328083.3333333333],PARAMETER["False_Northing",820208.3333333333],'
+    'PARAMETER["Central_Meridian",-85.66666666666667],PARAMETER["Scale_Factor",0.9999666666666667],'
+    'PARAMETER["Latitude_Of_Origin",37.5],UNIT["Foot_US",0.3048006096012192]]'
+)
+
+
+def test_the_same_projection_written_by_hecras_and_by_gdal() -> None:
+    gdal = rasterio.crs.CRS.from_epsg(2965).to_wkt()  # the same, with rounded constants
+    assert same_projection(ESRI_WKT, gdal)
+    assert same_projection(gdal, ESRI_WKT)
+    for other in (2966, 26916, 32616):  # Indiana West, and UTM zone 16 on two datums
+        assert not same_projection(ESRI_WKT, rasterio.crs.CRS.from_epsg(other).to_wkt())
