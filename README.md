@@ -114,7 +114,7 @@ cd baker
 
 The tests use trimmed HEC-RAS results in `baker/tests/data/`. Some run the viewer headless; set `GODOT` to the Godot console executable if it is not at `C:\Software\Godot\editor\`. `test_render.py` also opens a window for a few seconds to catch shader errors; it needs a graphics card and is skipped on CI.
 
-`.venv\Scripts\python tests\shots.py -o out\shots` takes pictures of fixed views and measures speed, load time and memory, to compare before and after a change. `tests/make_fixtures.py` rebuilds the fixtures. GitHub runs the same checks on every push and pull request ([.github/workflows/tests.yml](.github/workflows/tests.yml)).
+`.venv\Scripts\python tests\shots.py -o out\shots` takes pictures of fixed views and measures speed, load time and memory, to compare before and after a change; `--large` adds a made-up 2D model with 100,000 cells. `tests/make_fixtures.py` rebuilds the fixtures. GitHub runs the same checks on every push and pull request ([.github/workflows/tests.yml](.github/workflows/tests.yml)).
 
 ## What is exact and what is estimated
 
@@ -126,7 +126,7 @@ The tests use trimmed HEC-RAS results in `baker/tests/data/`. Some run the viewe
 | Speed across a section | Estimated from depth and Manning's n, scaled to carry the HEC-RAS flow. On the compound test section it differs from the HEC-RAS flow distribution by 0.06 m/s on average and 0.15 m/s at most |
 | Junction surface | Estimated: HEC-RAS 1D has no geometry there (tinted when cross-sections are shown) |
 | Bridges, inline structures, culverts, gates | Sizes, levels and gate openings from HEC-RAS. Arch culverts are drawn as half ellipses on upright sides, radial gates as a curved leaf that lifts straight |
-| 2D water level and depth | HEC-RAS cell results: it decides which cells are wet. Between cells the level is interpolated from the wet neighbours |
+| 2D water level and depth | HEC-RAS cell results: it decides which cells are wet. Between cells the level is interpolated from the wet neighbours. Stored as 16-bit numbers, within 1 mm over a range of 100 m |
 | 2D velocity | One vector per cell, fitted to the HEC-RAS velocities normal to its faces |
 | Ground inside 2D cells | The terrain raster if one is given (`--terrain`), so the shoreline is as detailed as the raster (read at up to 4,096 points a side); otherwise flat between the cell corners and a centre estimated from them and the cell's lowest point |
 | Ground beyond the sections | The terrain raster if one is given, eased into the bank heights next to the channel and thinned where it is flat (within a few centimetres, more on very rough ground); otherwise decoration only |
@@ -138,5 +138,5 @@ The tests use trimmed HEC-RAS results in `baker/tests/data/`. Some run the viewe
 - A steady plan plays its profiles one at a time, without blending between them.
 - Lateral structures and storage-area connections are not drawn.
 - Tested with HEC-RAS 7.0.2 results.
-- At most 16,384 cross-sections and 16,384 time steps (longer runs are thinned; large 2D meshes are thinned sooner). A 2D mesh is limited to 1.5 million drawn vertices, roughly 100,000 cells.
+- At most 16,384 cross-sections and 16,384 time steps (longer runs are thinned; large 2D meshes are thinned sooner). A 2D area is limited to 2 million mesh vertices, about a million cells; speed and memory have been checked up to 100,000 cells.
 - If map coordinates do not agree with section widths or reach lengths, reaches are drawn straight from their lengths and the viewer says so.

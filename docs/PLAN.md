@@ -27,7 +27,7 @@ model.pNN.hdf ──► riverbake (Python) ──► model.river (zip) ──►
 
 All geometry work happens once, offline, in testable Python. The viewer needs no HDF5 and does no
 per-frame mesh work: water level and speed come from textures read in the shaders. A package is a
-JSON manifest plus float32 and int32 arrays; its format number is 2.
+JSON manifest plus float32, int32 and uint16 arrays; its format number is 3.
 
 ## What the HEC-RAS files showed (7.0.2)
 
@@ -67,14 +67,20 @@ JSON manifest plus float32 and int32 arrays; its format number is 2.
   HEC-RAS flow.
 
 ### 5. 2D flow areas (`areas.py`)
-- Each cell is a fan of triangles. A vertex blends up to four cells, using only the wet ones; a
-  triangle is drawn only if HEC-RAS has its own cell wet.
+- Each cell is a fan of triangles around its centre, sharing corner points with its neighbours. A
+  vertex blends up to four cells, using only the wet ones; a triangle is drawn only if HEC-RAS has its
+  cell wet, which the shader reads from the centre, the first corner of every triangle.
 - One velocity vector per cell is the least squares fit to the face velocities.
-- With a terrain, cells are subdivided to follow the raster.
+- With a terrain that covers an area, its ground elevations go into a 16-bit height texture (at most
+  4,096 a side) and the water shader takes the depth for every pixel; otherwise the area mesh is its
+  own bed.
+- Cell results are 16-bit, each quantity with its own range.
 - A raster of cell numbers lets tracers and mouse clicks find the cell at a point.
 
 ### 6. Terrain, structures and comparison
-- `terrain.py`, `apron.py`: ground from a GeoTIFF or VRT, eased into the bank heights.
+- `terrain.py`, `apron.py`: ground from a GeoTIFF or VRT, eased into the bank heights. A point stays
+  only where the ground bends by more than 2 cm (at most 300,000 points); under 2D areas the ground is
+  sunk by the same amount, so it does not show through the water.
 - `structures.py`: inline structures, bridges, culverts and gates from HEC-RAS geometry; gates move
   by the computed openings.
 - `compare.py`: the water level difference from a second plan, shown as a colour mode.
@@ -85,6 +91,9 @@ JSON manifest plus float32 and int32 arrays; its format number is 2.
 - Panels for a cross-section or a 2D cell with hydrographs; colour modes realistic, depth, velocity,
   water surface and level change.
 - `--shot`, `--cam`, `--look`, `--time` and `--bench` for scripted pictures and timing.
+- A package is read in a thread; textures and meshes are made on the main thread.
+- While playback is paused and nothing moves, the render loop is off; input, window events and camera
+  movement switch it on.
 - `scenery.gd`: sky, sun, haze, corner shading and three quality levels picked from the graphics card.
   The colour modes switch the tone curve and haze off, so the water shows the legend's colours.
 
@@ -104,8 +113,10 @@ before and after each step.
 
 - [x] 0. Fixed views, timings and a test that fails on shader errors.
 - [x] 1. Sky, sun, haze, quality levels, exact map colours.
-- [ ] 2. Lighter packages (format 3): shared 2D vertices, terrain as a height texture, one ground mesh
-  refined where it bends, 16-bit 2D results, loading in the background.
+- [x] 2. Lighter packages (format 3): shared 2D vertices, terrain as a height texture, one ground mesh
+  refined where it bends, 16-bit 2D results, loading in the background. On the made-up model with
+  100,000 cells, 289 times and terrain (RTX 3080, 2560×1440, High): 228 frames per second, loaded in
+  1.3 s. Laptop speed still to be measured.
 - [ ] 3. Ground textures, aerial photo (`--image`), no seam at the sections, the land as a block.
 - [ ] 4. Water: rippled texture, path-length colour, screen-space reflections, foam, streaks.
 - [ ] 5. Reading values: one colour table, maximum flood, long profile, arrows, date and time, toolbar.
@@ -125,8 +136,8 @@ Geometry and physics:
 Results and comparison:
 - Steady profiles are not blended.
 - `--compare` needs matching cross-sections, or an identical 2D mesh.
-- Time steps are thinned beyond the texture size; at most 16,384 cross-sections and about 100,000
-  2D cells.
+- Time steps are thinned beyond the texture size; at most 16,384 cross-sections. 2D speed and memory
+  have been checked up to 100,000 cells.
 
 Testing:
 - Only HEC-RAS 7.0.2 results have been tried.
