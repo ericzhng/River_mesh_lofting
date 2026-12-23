@@ -21,6 +21,7 @@ var sun_height := 42.0  # above the horizon [deg]
 var water := 1  # from clear to muddy: an index into WaterLook.NAMES
 
 var _environment := Environment.new()
+var _world := WorldEnvironment.new()
 var _sun := DirectionalLight3D.new()
 var _reach := 2000.0  # farthest shadow the model needs [m]
 var _map := false  # the water shows data colours
@@ -50,15 +51,28 @@ func _init() -> void:
 	_environment.fog_light_color = Color(0.70, 0.77, 0.84)
 	_environment.fog_aerial_perspective = 0.3
 	_environment.fog_sky_affect = 0.0
-	var world := WorldEnvironment.new()
-	world.environment = _environment
-	add_child(world)
+	_world.environment = _environment
+	add_child(_world)
 	_sun.light_color = Color(1.0, 0.95, 0.87)
 	_sun.light_energy = 1.4
 	_sun.shadow_enabled = true
 	_sun.directional_shadow_blend_splits = true
 	add_child(_sun)
 	turn_sun(0.0, 0.0)
+
+
+## Trial: run this effect on every view of the scene, or none.
+func set_effect(effect: CompositorEffect) -> void:
+	var compositor: Compositor = null
+	if effect != null:
+		compositor = Compositor.new()
+		compositor.compositor_effects = [effect]
+	_world.compositor = compositor
+
+
+## Trial: tell the ray tracer where the sun stands and how bright it is.
+func light_rays(rays: RayReflections) -> void:
+	rays.update(_sun, _environment)
 
 
 ## The level for this computer's graphics card: low for integrated graphics, high for ray tracing cards.
