@@ -23,8 +23,8 @@ var mesh_kinds: Dictionary = {}  # name -> "reach", "junction" or "area"
 var areas: Array = []  # 2D flow areas: name, mesh, first, count, perimeter
 var n_cells := 0
 var cell_rows := 0  # texture rows one output time takes
-var cells_a: PackedFloat32Array  # (time, cell, 4): stage, velocity x, velocity z, depth
-var cells_c: PackedFloat32Array  # (time, cell, 4): change in stage, valid, other stage, unused
+var cells_a: PackedByteArray  # (time, cell, 4) 16-bit: stage, velocity x, velocity z, depth
+var cells_c: PackedByteArray  # (time, cell, 4) 16-bit: change in stage, valid, other stage, unused
 var cells_centre: PackedFloat32Array  # (cell, 4): x, lowest ground, z, size
 var cells_texture_a: ImageTexture
 var cells_texture_c: ImageTexture
@@ -99,11 +99,11 @@ func _load_areas() -> void:
 	n_cells = int(layout["count"])
 	_width = int(layout["width"])
 	cell_rows = int(layout["rows"])
-	cells_a = _floats("cells_a")
-	cells_texture_a = _texture(_bytes("cells_a"), _width, cell_rows * n_times)
+	cells_a = _bytes("cells_a")
+	cells_texture_a = _texture(cells_a, _width, cell_rows * n_times, Image.FORMAT_RGBA16)
 	if not comparison.is_empty():
-		cells_c = _floats("cells_c")
-		cells_texture_c = _texture(_bytes("cells_c"), _width, cell_rows * n_times)
+		cells_c = _bytes("cells_c")
+		cells_texture_c = _texture(cells_c, _width, cell_rows * n_times, Image.FORMAT_RGBA16)
 	cells_centre = _floats("cells_centre")
 	centre_texture = _texture(_bytes("cells_centre"), _width, cell_rows)
 	if manifest["heights"] != null:
@@ -130,9 +130,9 @@ func _floats(entry: String) -> PackedFloat32Array:
 	return _bytes(entry).to_float32_array()
 
 
-func _texture(data: PackedByteArray, width: int, height: int) -> ImageTexture:
-	return ImageTexture.create_from_image(
-			Image.create_from_data(width, height, false, Image.FORMAT_RGBAF, data))
+func _texture(data: PackedByteArray, width: int, height: int,
+		format := Image.FORMAT_RGBAF) -> ImageTexture:
+	return ImageTexture.create_from_image(Image.create_from_data(width, height, false, format, data))
 
 
 func _channel_mesh(mesh_name: String) -> ArrayMesh:
@@ -264,26 +264,33 @@ func _cell_index(time_index: int, cell: int) -> int:
 	return (time_index * cell_rows * _width + cell) * 4
 
 
-func _cell_value(table: PackedFloat32Array, cell: int, channel: int, frame: float) -> float:
+## One value of the 16-bit cell table "a" or "c".
+func _stored(table: String, time_index: int, cell: int, channel: int) -> float:
+	var found: Dictionary = manifest["cells"][table]
+	var raw := (cells_a if table == "a" else cells_c).decode_u16(2 * (_cell_index(time_index, cell) + channel))
+	return float(found["low"][channel]) + raw / 65535.0 * float(found["span"][channel])
+
+
+func _cell_value(table: String, cell: int, channel: int, frame: float) -> float:
 	var t0 := int(frame)
 	var t1 := mini(t0 + 1, n_times - 1)
-	return lerpf(table[_cell_index(t0, cell) + channel], table[_cell_index(t1, cell) + channel], frame - t0)
+	return lerpf(_stored(table, t0, cell, channel), _stored(table, t1, cell, channel), frame - t0)
 
 
 ## The probe panel's values for one 2D cell (stage is absolute).
 func probe_cell(cell: int, time: float) -> Dictionary:
 	var frame := frame_of(time)
-	var velocity := Vector2(_cell_value(cells_a, cell, 1, frame), _cell_value(cells_a, cell, 2, frame))
+	var velocity := Vector2(_cell_value("a", cell, 1, frame), _cell_value("a", cell, 2, frame))
 	var offset := float(manifest["origin"][2])
 	var values := {
-		"stage": _cell_value(cells_a, cell, 0, frame) + offset,
-		"depth": _cell_value(cells_a, cell, 3, frame),
+		"stage": _cell_value("a", cell, 0, frame) + offset,
+		"depth": _cell_value("a", cell, 3, frame),
 		"velocity": velocity.length(),
 		"heading": fposmod(rad_to_deg(atan2(velocity.x, -velocity.y)), 360.0),
 		"ground": cells_centre[cell * 4 + 1] + offset,
 	}
-	if not comparison.is_empty() and _cell_value(cells_c, cell, 1, frame) > 0.999:
-		values["change"] = _cell_value(cells_c, cell, 0, frame)
+	if not comparison.is_empty() and _cell_value("c", cell, 1, frame) > 0.999:
+		values["change"] = _cell_value("c", cell, 0, frame)
 	return values
 
 
@@ -293,8 +300,10 @@ func cell_series(cell: int, channel: int) -> PackedFloat32Array:
 	out.resize(n_times)
 	var offset := float(manifest["origin"][2])
 	for t in n_times:
-		var at := _cell_index(t, cell)
-		out[t] = cells_a[at] + offset if channel == 0 else Vector2(cells_a[at + 1], cells_a[at + 2]).length()
+		if channel == 0:
+			out[t] = _stored("a", t, cell, 0) + offset
+		else:
+			out[t] = Vector2(_stored("a", t, cell, 1), _stored("a", t, cell, 2)).length()
 	return out
 
 
@@ -304,6 +313,5 @@ func other_cell_series(cell: int) -> PackedFloat32Array:
 	out.resize(n_times)
 	var offset := float(manifest["origin"][2])
 	for t in n_times:
-		var at := _cell_index(t, cell)
-		out[t] = cells_c[at + 2] + offset if cells_c[at + 1] > 0.5 else NAN
+		out[t] = _stored("c", t, cell, 2) + offset if _stored("c", t, cell, 1) > 0.5 else NAN
 	return out

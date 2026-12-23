@@ -147,6 +147,13 @@ def _read(path: Path) -> tuple[dict, dict[str, bytes]]:
         return json.loads(archive.read("manifest.json")), {n: archive.read(n) for n in archive.namelist()}
 
 
+def _cells(manifest: dict, files: dict[str, bytes], table: str) -> np.ndarray:
+    """(times, texels, 4) values of a 16-bit cell table."""
+    found = manifest["cells"][table]
+    raw = np.frombuffer(files[f"cells_{table}.bin"], "<u2").reshape(len(manifest["time_s"]), -1, 4)
+    return np.asarray(np.array(found["low"]) + raw / 65535.0 * np.array(found["span"]))
+
+
 @pytest.fixture(scope="module")
 def baked(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """The island, compared with a copy whose water is half a metre higher."""
@@ -162,26 +169,41 @@ def test_package_holds_the_cell_results(baked: Path) -> None:
     area = model.areas[0]
     manifest, files = _read(baked)
     assert manifest["n_sections"] == 0 and manifest["lanes"]["count"] == 0 and manifest["meshes"] == []
-    assert manifest["cells"] == {"width": 4000, "rows": 1, "count": 4000}
-    values = np.frombuffer(files["cells_a.bin"], "<f4").reshape(7, 4000, 4)
+    assert [manifest["cells"][key] for key in ("width", "rows", "count")] == [4000, 1, 4000]
+    values = _cells(manifest, files, "a")
     z0 = manifest["origin"][2]
-    np.testing.assert_allclose(values[..., 0] + z0, area.stage, atol=1e-5)
-    np.testing.assert_allclose(values[..., 3], np.where(area.depth > package.FILM, area.depth, 0.0), atol=1e-5)
+    np.testing.assert_allclose(values[..., 0] + z0, area.stage, atol=1e-3)
+    np.testing.assert_allclose(values[..., 3], np.where(area.depth > package.FILM, area.depth, 0.0), atol=1e-3)
     wet = area.depth > package.FILM
-    np.testing.assert_allclose(values[..., 1][wet], area.velocity[..., 0][wet], atol=1e-5)
-    np.testing.assert_allclose(values[..., 2][wet], -area.velocity[..., 1][wet], atol=1e-5)
-    change = np.frombuffer(files["cells_c.bin"], "<f4").reshape(7, 4000, 4)
-    np.testing.assert_allclose(change[..., 0], 0.5, atol=1e-5)
-    assert (change[..., 1] == 1.0).all() and manifest["compare"]["max_change"] == pytest.approx(0.5)
+    np.testing.assert_allclose(values[..., 1][wet], area.velocity[..., 0][wet], atol=1e-3)
+    np.testing.assert_allclose(values[..., 2][wet], -area.velocity[..., 1][wet], atol=1e-3)
+    np.testing.assert_allclose(values[..., 1][~wet], 0.0, atol=1e-9)
+    change = _cells(manifest, files, "c")
+    np.testing.assert_allclose(change[..., 0], 0.5, atol=1e-3)
+    np.testing.assert_allclose(change[..., 1], 1.0, atol=1e-9)
+    assert manifest["compare"]["max_change"] == pytest.approx(0.5)
 
 
 def test_many_cells_wrap_onto_several_texture_rows(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     model, scene = load("r11_island")
     monkeypatch.setattr(package, "CELL_WIDTH", 1500)
     manifest, files = _read(package.write(copy.deepcopy(model), scene, tmp_path / "wrapped.river"))
-    assert manifest["cells"] == {"width": 1500, "rows": 3, "count": 4000}
-    values = np.frombuffer(files["cells_a.bin"], "<f4").reshape(7, 4500, 4)
-    np.testing.assert_allclose(values[:, :4000, 0] + manifest["origin"][2], model.areas[0].stage, atol=1e-5)
+    assert [manifest["cells"][key] for key in ("width", "rows", "count")] == [1500, 3, 4000]
+    values = _cells(manifest, files, "a")
+    assert values.shape == (7, 4500, 4)
+    np.testing.assert_allclose(values[:, :4000, 0] + manifest["origin"][2], model.areas[0].stage, atol=1e-3)
+
+
+def test_sixteen_bit_results_keep_levels_within_a_millimetre() -> None:
+    rng = np.random.default_rng(1)
+    values = rng.uniform([0.0, -3.0, -3.0, 0.0], [100.0, 3.0, 3.0, 40.0], (3, 500, 4))
+    values[0, 0] = [0.0, 0.0, 0.0, 0.0]
+    values[0, 1] = [100.0, 0.0, 0.0, 40.0]
+    raw, ranges = package._packed(values, 512, around_zero=(1, 2))
+    assert raw.dtype == np.uint16 and raw.shape == (3, 512, 4) and not raw[:, 500:].any()
+    back = np.array(ranges["low"]) + raw[:, :500] / 65535.0 * np.array(ranges["span"])
+    np.testing.assert_allclose(back, values, atol=1e-3)
+    np.testing.assert_allclose(back[0, 0], 0.0, atol=1e-9)
 
 
 def _godot(script: str, *args: str) -> subprocess.CompletedProcess[str]:
@@ -200,9 +222,9 @@ def test_viewer_cell_values_equal_hec_ras(baked: Path) -> None:
     assert len(lines) == len(picks), run.stdout + run.stderr
     for line, (cell, t) in zip(lines, picks, strict=True):
         probe = json.loads(line[6:])
-        assert probe["stage"] == pytest.approx(area.stage[t, cell], abs=1e-4)
-        assert probe["velocity"] == pytest.approx(np.linalg.norm(area.velocity[t, cell]), abs=1e-4)
-        assert probe["change"] == pytest.approx(0.5, abs=1e-4)
+        assert probe["stage"] == pytest.approx(area.stage[t, cell], abs=1e-3)
+        assert probe["velocity"] == pytest.approx(np.linalg.norm(area.velocity[t, cell]), abs=1e-3)
+        assert probe["change"] == pytest.approx(0.5, abs=1e-3)
 
 
 @pytest.mark.skipif(not GODOT.is_file(), reason="Godot not installed")

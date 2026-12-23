@@ -333,7 +333,8 @@ def write(model: Model, scene: Scene, path: str | Path, other: Model | None = No
             theirs = compare.other_cells(model, other)[:: _stride(model)]
             ours = np.concatenate([area.stage for area in model.areas], axis=1)[:: _stride(model)]
             width, rows = _cell_layout(model)
-            arrays["cells_c"], found = _changes(_padded(theirs - z0, width * rows), _padded(ours - z0, width * rows))
+            texture, found = _changes(theirs - z0, ours - z0)
+            arrays["cells_c"], change_range = _packed(texture, width * rows, around_zero=(0,))
             largest = max(largest, found)
         comparison = {"name": other.name, "max_change": largest}
 
@@ -376,6 +377,8 @@ def write(model: Model, scene: Scene, path: str | Path, other: Model | None = No
     built = _structures(model, scene, len(times), local, arrays)
     flooded, cell_layout, lookup = _areas(model, scene, (x0, y0, z0), local, turn, arrays)
     heights = _heights(scene.heights, (x0, y0, z0), arrays)
+    if cell_layout is not None and other is not None:
+        cell_layout["c"] = change_range
 
     depths = [float((model.results.stage[:, i] - s.elevation.min()).max()) for i, s in enumerate(model.sections)]
     speeds = [float(np.abs(a[..., 2]).max())] if model.sections else []
@@ -488,9 +491,30 @@ def _changes(theirs: np.ndarray, ours: np.ndarray) -> tuple[np.ndarray, float]:
     return texture, float(np.abs(change).max())
 
 
-def _padded(values: np.ndarray, width: int) -> np.ndarray:
-    """(times, cells) filled up with zeros to whole texture rows."""
-    return np.pad(values, ((0, 0), (0, width - values.shape[1])))
+def _packed(
+    values: np.ndarray, width: int, around_zero: tuple[int, ...] = ()
+) -> tuple[np.ndarray, dict[str, list[float]]]:
+    """A 16-bit texture of (times, cells, 4) values, filled up with zeros to whole rows, and their ranges.
+
+    A value reads back as ``low + raw / 65535 * span``, within ``span / 131070``; each of the four channels
+    has its own range.
+
+    Args:
+        values: (times, cells, 4) finite values.
+        width: Texels one output time takes.
+        around_zero: Channels whose range is centred so that zero reads back exactly.
+
+    Returns:
+        (times, width, 4) uint16 values, and ``{"low": [...], "span": [...]}``.
+    """
+    low = values.min(axis=(0, 1))
+    span = np.maximum(values.max(axis=(0, 1)) - low, 1e-3)
+    for channel in around_zero:
+        step = max(float(np.abs(values[..., channel]).max()), 1e-3) / 32767.0
+        low[channel], span[channel] = -32767.0 * step, 65535.0 * step
+    raw = np.clip(np.round((values - low) / span * 65535.0), 0, 65535).astype(np.uint16)
+    padded = np.pad(raw, ((0, 0), (0, width - values.shape[1]), (0, 0)))
+    return padded, {"low": low.tolist(), "span": span.tolist()}
 
 
 def _areas(
@@ -500,7 +524,7 @@ def _areas(
     local: Callable[[np.ndarray], np.ndarray],
     turn: Callable[[np.ndarray], np.ndarray],
     arrays: dict[str, np.ndarray],
-) -> tuple[list[dict[str, Any]], dict[str, int] | None, dict[str, Any] | None]:
+) -> tuple[list[dict[str, Any]], dict[str, Any] | None, dict[str, Any] | None]:
     """Add the meshes and results of the 2D areas to ``arrays``; returns their three manifest entries."""
     if scene.lookup is None:
         return [], None, None
@@ -536,10 +560,8 @@ def _areas(
     depth = np.concatenate([a.depth for a in model.areas], axis=1)[keep]
     velocity = np.concatenate([a.velocity for a in model.areas], axis=1)[keep]
     wet = depth > FILM
-    arrays["cells_a"] = np.stack(
-        [_padded(v, width * rows) for v in (stage - z0, velocity[..., 0] * wet, -velocity[..., 1] * wet, depth * wet)],
-        axis=-1,
-    )
+    results = np.stack([stage - z0, velocity[..., 0] * wet, -velocity[..., 1] * wet, depth * wet], axis=-1)
+    arrays["cells_a"], result_range = _packed(results, width * rows, around_zero=(1, 2))
     centres = np.concatenate([a.centres for a in model.areas])
     bed = np.concatenate([a.min_z for a in model.areas])
     size = np.concatenate([cell_meshes.radius(a) for a in model.areas])
@@ -555,4 +577,4 @@ def _areas(
         "columns": found.cell.shape[1],
         "rows": found.cell.shape[0],
     }
-    return described, {"width": width, "rows": rows, "count": first}, lookup
+    return described, {"width": width, "rows": rows, "count": first, "a": result_range}, lookup

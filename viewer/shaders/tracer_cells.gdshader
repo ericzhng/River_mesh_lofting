@@ -33,7 +33,7 @@ vec2 spawn(inout vec4 custom, inout uint seed, bool stagger) {
 	int cell = 0;
 	for (int i = 0; i < 6; i++) {
 		cell = min(int(rand(seed) * float(cell_count)), cell_count - 1);
-		if (fetch_cell(cells_a, cell).w > 0.02) {
+		if (cell_values(cell).w > 0.02) {
 			break;
 		}
 	}
@@ -56,7 +56,7 @@ void process() {
 	uint seed = NUMBER * 2654435761u + RANDOM_SEED + uint(TIME * 977.0);
 	vec2 p = TRANSFORM[3].xz;
 	int cell = cell_at(p);
-	vec4 a = cell < 0 ? vec4(0.0) : fetch_cell(cells_a, cell);
+	vec4 a = cell < 0 ? vec4(0.0) : cell_values(cell);
 	bool wet = a.w > 0.02;
 	if (wet) {
 		p += a.yz * step_seconds;

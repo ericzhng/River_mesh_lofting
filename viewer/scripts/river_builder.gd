@@ -42,6 +42,7 @@ func build(river: RiverPackage) -> void:
 			_set_heights(area_material)
 		if not river.comparison.is_empty():
 			area_material.set_shader_parameter("cells_c", river.cells_texture_c)
+			_set_range(area_material, "c")
 
 	var bed_shader: Shader = preload("res://shaders/bed.gdshader")
 	var draped := {}  # areas that lie on the terrain, which is their bed
@@ -111,6 +112,15 @@ func _set_results(material: ShaderMaterial) -> void:
 func _set_cells(material: ShaderMaterial) -> void:
 	material.set_shader_parameter("cells_a", package.cells_texture_a)
 	material.set_shader_parameter("cell_rows", package.cell_rows)
+	_set_range(material, "a")
+
+
+## What the 16-bit cell textures span.
+func _set_range(material: ShaderMaterial, table: String) -> void:
+	var found: Dictionary = package.manifest["cells"][table]
+	for key: String in ["low", "span"]:
+		var v: Array = found[key]
+		material.set_shader_parameter("cells_%s_%s" % [table, key], Vector4(v[0], v[1], v[2], v[3]))
 
 
 func _set_heights(material: ShaderMaterial) -> void:

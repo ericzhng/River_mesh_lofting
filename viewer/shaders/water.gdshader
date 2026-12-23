@@ -46,11 +46,11 @@ void vertex() {
 				continue;
 			}
 			int cell = int(CUSTOM0[i] + 0.5);
-			vec4 a = fetch_cell(cells_a, cell);
+			vec4 a = cell_values(cell);
 			if (a.w > FILM) { // dry neighbours would drag the level onto their ground
 				total += CUSTOM1[i] * a;
 				if (color_mode == 4) {
-					change += CUSTOM1[i] * vec3(fetch_cell(cells_c, cell).xy, 0.0);
+					change += CUSTOM1[i] * vec3(cell_change(cell).xy, 0.0);
 				}
 				share += CUSTOM1[i];
 			}
@@ -64,7 +64,7 @@ void vertex() {
 		v_n = CUSTOM2.y;
 		v_froude = 0.0;
 		// HEC-RAS decides cell by cell what is wet, so water cannot show behind a bank.
-		v_dry = fetch_cell(cells_a, int(CUSTOM2.x + 0.5)).w > FILM ? 0.0 : 1.0;
+		v_dry = cell_values(int(CUSTOM2.x + 0.5)).w > FILM ? 0.0 : 1.0;
 		v_draped = CUSTOM2.z;
 		v_outside = -1.0;
 		VERTEX.y = stage;
