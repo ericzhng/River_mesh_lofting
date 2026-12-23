@@ -229,3 +229,15 @@ def test_other_vrt_is_read_as_written(tmp_path: Path) -> None:
     path.with_suffix(".hdf").unlink()
     found = Terrain(path)
     np.testing.assert_allclose(found.sample(np.array([[22.0, 50.0]]), 5.0), [9.0])  # the later source is on top
+
+
+def test_a_terrain_that_is_not_the_meshs_ground_is_noted(tmp_path: Path) -> None:
+    model, _ = load("r11_island")
+    area = model.areas[0]
+    west, south = area.perimeter.min(axis=0) - 50.0
+    east, north = area.perimeter.max(axis=0) + 50.0
+    size = int((east - west) / CELL) + 1, int((north - south) / CELL) + 1
+    path = write_raster(tmp_path / "high.tif", west, north, *size, surface=level(float(area.facepoint_z.max()) + 3.0))
+    noted = read_plan(DATA / "r11_island.p01.hdf")
+    package.build_scene(noted, package.Options(terrain=str(path)))
+    assert any("differs from the ground" in note for note in noted.notes)
