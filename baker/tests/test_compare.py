@@ -82,6 +82,18 @@ def test_plans_that_cannot_be_compared_are_refused() -> None:
         other_stage(base, read_plan(DATA / "ex1_us.p01.hdf"), chainage("u06_junction"))
 
 
+@pytest.mark.parametrize("short_id,shown", [("levee raised", "levee raised"), (None, "p02")])
+def test_a_plan_of_the_same_project_is_told_apart(short_id: str | None, shown: str, tmp_path: Path) -> None:
+    other = Path(shutil.copy(DATA / "u06_junction.p01.hdf", tmp_path / "u06_junction.p02.hdf"))
+    if short_id:
+        with h5py.File(other, "r+") as hdf:
+            hdf.require_group("Plan Data/Plan Information").attrs["Plan ShortID"] = np.bytes_(short_id)
+    out = tmp_path / "both.river"
+    assert cli.main(["bake", str(DATA / "u06_junction.p01.hdf"), "--compare", str(other), "-o", str(out)]) == 0
+    with zipfile.ZipFile(out) as archive:
+        assert json.loads(archive.read("manifest.json"))["compare"]["name"] == shown
+
+
 def test_package_without_a_comparison_says_so(tmp_path: Path) -> None:
     model, scene = load("u06_junction")
     out = package.write(model, scene, tmp_path / "one.river")
