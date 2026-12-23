@@ -1,0 +1,275 @@
+extends Node3D
+## River Viewer. Usage: viewer -- [model.river] [--shot out.png] [--time s] [--mode bird|fly|walk]
+## [--cam x,y,z,heading,pitch] [--look x,z,distance,heading,pitch] [--color 0..3] [--probe n]
+## [--overlay] [--exaggeration k] [--ground 0] [--tracers 0] [--frames n] [--bench n]
+
+var package: RiverPackage
+var playback := Playback.new()
+var builder: RiverBuilder
+var rig := CameraRig.new()
+var hud := Hud.new()
+
+var _color_mode := 0
+var _options := {}
+var _frame := 0
+var _bench_start := 0
+var _sun := DirectionalLight3D.new()
+var _dialog := FileDialog.new()
+
+
+func _ready() -> void:
+	_options = _parse(OS.get_cmdline_user_args())
+	# A package dropped on the .exe arrives as an ordinary argument, without the "--" separator.
+	for argument in OS.get_cmdline_args():
+		if argument.ends_with(".river") and not _options.has("file"):
+			_options["file"] = argument
+	_build_environment()
+	add_child(rig)
+	add_child(hud)
+	hud.open_requested.connect(func() -> void: _dialog.popup_centered_ratio(0.6))
+	hud.map_picked.connect(func(x: float, z: float) -> void: rig.jump_to(x, z))
+	_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	_dialog.access = FileDialog.ACCESS_FILESYSTEM
+	_dialog.filters = PackedStringArray(["*.river ; River packages"])
+	_dialog.use_native_dialog = true
+	_dialog.file_selected.connect(open)
+	add_child(_dialog)
+	get_window().files_dropped.connect(func(files: PackedStringArray) -> void: open(files[0]))
+	if _options.has("shot") or _options.has("bench"):
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+		DisplayServer.window_set_size(Vector2i(1920, 1080))
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	if _options.has("file"):
+		open(_options["file"])
+	else:
+		_dialog.popup_centered_ratio(0.6)
+
+
+func _parse(args: PackedStringArray) -> Dictionary:
+	var options := {}
+	var i := 0
+	while i < args.size():
+		var arg := args[i]
+		if arg == "--overlay":
+			options["overlay"] = true
+		elif arg.begins_with("--") and i + 1 < args.size():
+			options[arg.substr(2)] = args[i + 1]
+			i += 1
+		else:
+			options["file"] = arg
+		i += 1
+	return options
+
+
+func open(path: String) -> void:
+	var loaded := RiverPackage.load_file(path)
+	if not loaded.error.is_empty():
+		push_error(loaded.error)
+		OS.alert(loaded.error, "River Viewer")
+		return
+	if builder != null:
+		builder.bodies.queue_free()
+		builder.queue_free()
+	package = loaded
+	playback.setup(package)
+	builder = RiverBuilder.new()
+	add_child(builder.bodies)
+	add_child(builder)
+	builder.build(package)
+	var bounds := builder._bounds()
+	rig.exaggeration = 1.0
+	rig.frame_model(bounds)
+	_sun.directional_shadow_max_distance = clampf(bounds.size.length(), 200.0, 2000.0)
+	hud.setup(package, playback, rig)
+	_apply_options()
+
+
+func _numbers(text: String) -> PackedFloat64Array:
+	return PackedFloat64Array(Array(text.split(",")).map(func(v: String) -> float: return v.to_float()))
+
+
+func _apply_options() -> void:
+	if _options.has("time"):
+		playback.seek(float(_options["time"]))
+		playback.playing = false
+	if _options.has("color"):
+		_set_color_mode(int(_options["color"]))
+	if _options.has("exaggeration"):
+		_set_exaggeration(float(_options["exaggeration"]))
+	if _options.has("mode"):
+		rig.set_mode(["bird", "fly", "walk"].find(_options["mode"]) as CameraRig.Mode)
+	if _options.has("look"):
+		var v := _numbers(_options["look"])
+		rig.target.x = v[0]
+		rig.target.z = v[1]
+		rig.distance = v[2]
+		rig.yaw = deg_to_rad(v[3])
+		rig.pitch = deg_to_rad(v[4])
+	if _options.has("cam"):
+		var v := _numbers(_options["cam"])
+		rig.place(Vector3(v[0], v[1], v[2]), v[3], v[4])
+	if _options.has("probe"):
+		hud.probe.open(int(_options["probe"]))
+	if _options.has("overlay"):
+		builder.set_overlay(true)
+	if _options.get("ground", "1") == "0" and builder.ground_node != null:
+		builder.ground_node.visible = false
+	if _options.get("tracers", "1") == "0":
+		builder.tracers.visible = false
+
+
+func _build_environment() -> void:
+	var sky := Sky.new()
+	var sky_material := ProceduralSkyMaterial.new()
+	sky_material.sky_top_color = Color(0.22, 0.42, 0.72)
+	sky_material.sky_horizon_color = Color(0.68, 0.76, 0.84)
+	sky_material.ground_horizon_color = Color(0.68, 0.76, 0.84)
+	sky_material.ground_bottom_color = Color(0.25, 0.27, 0.22)
+	sky.sky_material = sky_material
+	var environment := Environment.new()
+	environment.background_mode = Environment.BG_SKY
+	environment.sky = sky
+	# Sky light alone turns shaded walls blue, which reads as water.
+	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	environment.ambient_light_color = Color(0.72, 0.71, 0.68)
+	environment.ambient_light_energy = 0.7
+	environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	var world := WorldEnvironment.new()
+	world.environment = environment
+	add_child(world)
+	_sun.rotation_degrees = Vector3(-42.0, 35.0, 0.0)
+	_sun.light_energy = 1.2
+	_sun.shadow_enabled = true
+	add_child(_sun)
+
+
+func _set_color_mode(mode: int) -> void:
+	_color_mode = posmod(mode, Hud.COLOR_MODES.size())
+	builder.water_material.set_shader_parameter("color_mode", _color_mode)
+
+
+func _set_exaggeration(value: float) -> void:
+	rig.exaggeration = clampf(value, 1.0, 20.0)
+	builder.scale = Vector3(1.0, rig.exaggeration, 1.0)
+
+
+func _process(delta: float) -> void:
+	if package == null:
+		return
+	var step := 1.0 / 60.0 if _options.has("shot") else delta
+	playback.advance(step)
+	builder.update(playback, step)
+	hud.update(rig, _color_mode)
+	_frame += 1
+	if _options.has("at") and _frame == 30:
+		_report_pixels()
+	if _options.has("shot") and _frame == int(_options.get("frames", "90")):
+		await RenderingServer.frame_post_draw
+		var path: String = _options["shot"]
+		get_viewport().get_texture().get_image().save_png(path)
+		print("saved ", path)
+		get_tree().quit()
+	if _options.has("bench"):
+		if _frame == 60:
+			_bench_start = Time.get_ticks_usec()
+		elif _frame == 60 + int(_options["bench"]):
+			var seconds := (Time.get_ticks_usec() - _bench_start) / 1e6
+			print("bench: %.1f fps over %s frames" % [int(_options["bench"]) / seconds, _options["bench"]])
+			get_tree().quit()
+
+
+## Debug: print what lies under screen pixels given as "x,y,x,y,...".
+func _report_pixels() -> void:
+	var v := _numbers(_options["at"])
+	var origin: Array = package.manifest["origin"]
+	for i in range(0, v.size(), 2):
+		var mouse := Vector2(v[i], v[i + 1])
+		var from := rig.camera.project_ray_origin(mouse)
+		var query := PhysicsRayQueryParameters3D.create(from, from + rig.camera.project_ray_normal(mouse) * rig.camera.far)
+		var hit := get_world_3d().direct_space_state.intersect_ray(query)
+		if not hit.is_empty():
+			var at: Vector3 = hit["position"]
+			print("pixel ", mouse, " east %.2f north %.2f level %.2f" % [
+					at.x + origin[0], origin[1] - at.z, at.y + origin[2]], " section ", pick(mouse))
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if package == null:
+		return
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		var found := pick(event.position)
+		if found >= 0:
+			hud.probe.open(found)
+		else:
+			hud.probe.close()
+	elif event is InputEventKey and event.pressed and not event.echo:
+		_key((event as InputEventKey).physical_keycode)
+
+
+func _key(code: Key) -> void:
+	match code:
+		KEY_1: rig.set_mode(CameraRig.Mode.BIRD)
+		KEY_2: rig.set_mode(CameraRig.Mode.FLY)
+		KEY_3: rig.set_mode(CameraRig.Mode.WALK)
+		KEY_SPACE: playback.playing = not playback.playing
+		KEY_COMMA: playback.speed = maxf(playback.speed / 2.0, 1.0)
+		KEY_PERIOD: playback.speed = minf(playback.speed * 2.0, 57600.0)
+		KEY_BRACKETLEFT: playback.flow_speed = maxf(playback.flow_speed / 2.0, 0.125)
+		KEY_BRACKETRIGHT: playback.flow_speed = minf(playback.flow_speed * 2.0, 32.0)
+		KEY_MINUS: _set_exaggeration(rig.exaggeration / 1.5)
+		KEY_EQUAL: _set_exaggeration(rig.exaggeration * 1.5)
+		KEY_C: _set_color_mode(_color_mode + 1)
+		KEY_X: builder.set_overlay(not builder.overlay.visible)
+		KEY_T: builder.tracers.visible = not builder.tracers.visible
+		KEY_G:
+			if builder.ground_node != null:
+				builder.ground_node.visible = not builder.ground_node.visible
+		KEY_R: rig.frame_model(builder._bounds())
+		KEY_O: _dialog.popup_centered_ratio(0.6)
+		KEY_H: hud.help.visible = not hud.help.visible
+		KEY_ESCAPE:
+			if hud.probe.visible:
+				hud.probe.close()
+			else:
+				get_tree().quit()
+
+
+## Section under the mouse: the nearest section line on screen, else nearest to the ground hit.
+func pick(mouse: Vector2) -> int:
+	var camera := rig.camera
+	var scale_ := Vector3(1.0, rig.exaggeration, 1.0)
+	var best := -1
+	var best_distance := 14.0
+	var sections: Array = package.manifest["sections"]
+	for i in sections.size():
+		var points: Array = sections[i]["points"]
+		for k in points.size() - 1:
+			var a := Vector3(points[k][0], points[k][1], points[k][2]) * scale_
+			var b := Vector3(points[k + 1][0], points[k + 1][1], points[k + 1][2]) * scale_
+			if camera.is_position_behind(a) or camera.is_position_behind(b):
+				continue
+			var on_line := Geometry2D.get_closest_point_to_segment(
+					mouse, camera.unproject_position(a), camera.unproject_position(b))
+			if on_line.distance_to(mouse) < best_distance:
+				best_distance = on_line.distance_to(mouse)
+				best = i
+	if best >= 0:
+		return best
+	var origin := camera.project_ray_origin(mouse) / scale_
+	var direction := (camera.project_ray_normal(mouse) / scale_).normalized()
+	var query := PhysicsRayQueryParameters3D.create(origin, origin + direction * camera.far)
+	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	if hit.is_empty():
+		return -1
+	var at := Vector2(hit["position"].x, hit["position"].z)
+	best_distance = INF
+	for i in sections.size():
+		var points: Array = sections[i]["points"]
+		var from := Vector2(points[0][0], points[0][2])
+		var to := Vector2(points[-1][0], points[-1][2])
+		var distance := Geometry2D.get_closest_point_to_segment(at, from, to).distance_to(at)
+		if distance < best_distance:
+			best_distance = distance
+			best = i
+	var found: Array = sections[best]["station"]
+	return best if best_distance < 2.0 * (float(found[-1]) - float(found[0])) + 20.0 else -1

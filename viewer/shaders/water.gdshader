@@ -1,0 +1,95 @@
+shader_type spatial;
+render_mode blend_mix, depth_draw_opaque, cull_disabled;
+
+#include "res://shaders/results.gdshaderinc"
+#include "res://shaders/noise.gdshaderinc"
+#include "res://shaders/ramp.gdshaderinc"
+
+uniform int color_mode = 0; // 0 realistic, 1 depth, 2 velocity, 3 water surface
+uniform float flow_time;
+uniform float max_depth = 3.0;
+uniform float max_velocity = 2.0;
+uniform float stage_low = 0.0;
+uniform float stage_high = 1.0;
+uniform sampler2D screen : hint_screen_texture, filter_linear, repeat_disable;
+
+varying float v_depth;
+varying float v_stage;
+varying float v_phi;
+varying float v_n;
+varying float v_froude;
+varying float v_outside; // > 0 outside the extent HEC-RAS allows to be wet
+varying vec2 v_flow;
+varying vec3 v_world;
+
+void vertex() {
+	vec4 a = blend_sections(results_a, CUSTOM0, CUSTOM1);
+	vec4 b = blend_sections(results_b, CUSTOM0, CUSTOM1);
+	v_depth = a.x - VERTEX.y; // the mesh stores bed elevation
+	v_stage = a.x;
+	v_phi = a.w;
+	v_n = CUSTOM2.y;
+	v_froude = b.z;
+	v_outside = max(b.x - CUSTOM2.x, CUSTOM2.x - b.y);
+	v_flow = CUSTOM2.zw * sign(a.y);
+	VERTEX.y = a.x;
+	NORMAL = vec3(0.0, 1.0, 0.0);
+	v_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
+
+// Ripple height advected with the flow; two phases hide the reset.
+float ripples(vec2 p, vec2 velocity) {
+	float period = 3.0;
+	float sum = 0.0;
+	for (int i = 0; i < 2; i++) {
+		float phase = fract(flow_time / period + 0.5 * float(i));
+		vec2 q = p - velocity * phase * period + vec2(float(i) * 17.3);
+		float h = value_noise(q * 0.9) + 0.5 * value_noise(q * 2.3 + vec2(flow_time * 0.25));
+		sum += h * (1.0 - abs(2.0 * phase - 1.0));
+	}
+	return sum;
+}
+
+void fragment() {
+	if (v_depth <= 0.001 || v_outside > 0.02) {
+		discard;
+	}
+	float speed = abs(v_phi) * pow(v_depth, 2.0 / 3.0) / max(v_n, 0.005);
+	vec2 velocity = normalize(v_flow + vec2(1e-6)) * speed;
+
+	float e = 0.15;
+	float h = ripples(v_world.xz, velocity);
+	vec2 slope = vec2(ripples(v_world.xz + vec2(e, 0.0), velocity) - h,
+			ripples(v_world.xz + vec2(0.0, e), velocity) - h) / e;
+	float fade = 1.0 / (1.0 + length(VERTEX) / 250.0); // no aliasing far away
+	float strength = (0.015 + 0.04 * clamp(speed, 0.0, 2.0)) * fade * smoothstep(0.0, 0.2, v_depth);
+	vec3 normal = normalize(vec3(-slope.x * strength, 1.0, -slope.y * strength));
+	NORMAL = normalize((VIEW_MATRIX * vec4(normal, 0.0)).xyz);
+
+	if (color_mode == 0) {
+		vec3 transmit = exp(-v_depth * vec3(0.85, 0.42, 0.34));
+		vec2 offset = slope * strength * 0.25 * clamp(v_depth, 0.0, 1.0);
+		vec3 behind = textureLod(screen, SCREEN_UV + offset, 0.0).rgb;
+		vec3 deep = vec3(0.008, 0.055, 0.065);
+		float foam = smoothstep(0.75, 1.3, v_froude) * smoothstep(0.55, 0.8, value_noise(v_world.xz * 1.7 - velocity * flow_time));
+		ALBEDO = mix(deep * (1.0 - transmit), vec3(0.8), foam);
+		EMISSION = behind * transmit * (1.0 - foam);
+		ROUGHNESS = mix(0.06, 0.5, foam);
+		SPECULAR = 0.5;
+		METALLIC = 0.0;
+		ALPHA = smoothstep(0.0, 0.06, v_depth);
+	} else {
+		float value = v_depth / max_depth;
+		if (color_mode == 2) {
+			value = speed / max_velocity;
+		} else if (color_mode == 3) {
+			value = (v_stage - stage_low) / max(stage_high - stage_low, 0.01);
+		}
+		vec3 color = ramp(value) * (0.92 + 0.08 * (h - 0.75));
+		ALBEDO = vec3(0.0);
+		EMISSION = color;
+		ROUGHNESS = 1.0;
+		SPECULAR = 0.0;
+		ALPHA = 0.93 * smoothstep(0.0, 0.03, v_depth);
+	}
+}

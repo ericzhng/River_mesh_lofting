@@ -1,0 +1,117 @@
+class_name ProbePanel
+extends Control
+## One cross-section: its profile with the current water level, and stage and flow hydrographs.
+
+var section := -1
+var time := 0.0
+
+var _package: RiverPackage
+var _units: Units
+var _stage := PackedFloat32Array()
+var _flow := PackedFloat32Array()
+
+
+func setup(package: RiverPackage, units: Units) -> void:
+	_package = package
+	_units = units
+	close()
+
+
+func open(index: int) -> void:
+	section = index
+	_stage = _package.series(index, 0)
+	_flow = _package.series(index, 1)
+	visible = true
+
+
+func close() -> void:
+	section = -1
+	visible = false
+
+
+func _text(at: Vector2, text: String, color := Color.WHITE, font_size := 14) -> void:
+	draw_string(get_theme_default_font(), at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, color)
+
+
+func _draw() -> void:
+	if section < 0:
+		return
+	draw_rect(Rect2(Vector2.ZERO, size), Color(0.04, 0.06, 0.08, 0.88))
+	var info: Dictionary = _package.manifest["sections"][section]
+	var now := _package.probe(section, time)
+	var mark := "  (interpolated by HEC-RAS)" if info["interpolated"] else ""
+	_text(Vector2(12, 22), "%s · %s · RS %s%s" % [info["river"], info["reach"], info["rs"], mark],
+			Color(1.0, 0.85, 0.2), 15)
+	_text(Vector2(12, 42), "water surface %s    depth %s    top width %s" % [
+			_units.length(now["stage"]), _units.length(now["depth"]), _units.length(now["width"])])
+	_text(Vector2(12, 60), "flow %s    mean velocity %s    Froude %.2f" % [
+			_units.flow(now["flow"]), _units.speed(now["velocity"]), now["froude"]])
+	_draw_profile(Rect2(12, 72, size.x - 24, 170), info, now)
+	_draw_series(Rect2(12, 258, size.x - 24, 70), _stage, "water surface", _units.length)
+	_draw_series(Rect2(12, 338, size.x - 24, 70), _flow, "flow", _units.flow)
+
+
+func _draw_profile(area: Rect2, info: Dictionary, now: Dictionary) -> void:
+	var s: Array = info["station"]
+	var z: Array = info["elevation"]
+	var low: float = z.min()
+	var high: float = maxf(z.max(), now["stage"])
+	var first: float = s[0]
+	var span := maxf(float(s[-1]) - first, 0.01)
+	var rise := maxf(high - low, 0.01)
+	var place := func(station: float, level: float) -> Vector2:
+		return area.position + Vector2((station - first) / span * area.size.x,
+				(1.0 - (level - low) / rise) * (area.size.y - 16.0))
+	var stage: float = now["stage"]
+	var ground := PackedVector2Array()
+	for i in s.size():
+		ground.append(place.call(float(s[i]), float(z[i])))
+	# Water fills each segment below the stage, within the wet limits.
+	for i in s.size() - 1:
+		var a := Vector2(s[i], z[i])
+		var b := Vector2(s[i + 1], z[i + 1])
+		if b.x - a.x < 1e-6 or minf(a.y, b.y) >= stage:
+			continue
+		var left := a
+		var right := b
+		if a.y > stage:
+			left = a.lerp(b, (a.y - stage) / (a.y - b.y))
+		if b.y > stage:
+			right = a.lerp(b, (stage - a.y) / (b.y - a.y))
+		left.x = maxf(left.x, now["wet_left"])
+		right.x = minf(right.x, now["wet_right"])
+		if right.x - left.x < span * 0.002:
+			continue
+		draw_colored_polygon(PackedVector2Array([place.call(left.x, stage), place.call(right.x, stage),
+				place.call(right.x, minf(right.y, stage - rise * 0.001)),
+				place.call(left.x, minf(left.y, stage - rise * 0.001))]), Color(0.15, 0.45, 0.75, 0.65))
+	draw_polyline(ground, Color(0.85, 0.75, 0.55), 2.0, true)
+	for bank: float in [info["left_bank"], info["right_bank"]]:
+		var i := 0
+		while i < s.size() - 2 and float(s[i + 1]) < bank:
+			i += 1
+		var t := clampf((bank - float(s[i])) / maxf(float(s[i + 1]) - float(s[i]), 1e-6), 0.0, 1.0)
+		draw_circle(place.call(bank, lerpf(z[i], z[i + 1], t)), 3.5, Color(1.0, 0.35, 0.3))
+	_text(Vector2(area.position.x, area.end.y), "width %s,  bed %s (red dots: bank stations)" % [
+			_units.length(span), _units.length(low)], Color(0.7, 0.75, 0.8), 12)
+
+
+func _draw_series(area: Rect2, values: PackedFloat32Array, title: String, format: Callable) -> void:
+	var low := INF
+	var high := -INF
+	for v in values:
+		low = minf(low, v)
+		high = maxf(high, v)
+	var rise := maxf(high - low, 1e-6)
+	var span := maxf(_package.times[-1] - _package.times[0], 1.0)
+	var line := PackedVector2Array()
+	for i in values.size():
+		line.append(area.position + Vector2((_package.times[i] - _package.times[0]) / span * area.size.x,
+				area.size.y - (values[i] - low) / rise * (area.size.y - 16.0)))
+	draw_rect(area, Color(1, 1, 1, 0.05))
+	if line.size() > 1:
+		draw_polyline(line, Color(0.45, 0.8, 1.0), 1.5, true)
+	var x := area.position.x + (time - _package.times[0]) / span * area.size.x
+	draw_line(Vector2(x, area.position.y), Vector2(x, area.end.y), Color(1.0, 0.85, 0.2), 1.0)
+	_text(area.position + Vector2(4, 12), "%s: %s to %s" % [title, format.call(low), format.call(high)],
+			Color(0.7, 0.75, 0.8), 12)

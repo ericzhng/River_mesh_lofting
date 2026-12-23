@@ -1,0 +1,138 @@
+class_name Hud
+extends CanvasLayer
+## On-screen controls and read-outs.
+
+signal open_requested
+signal map_picked(x: float, z: float)
+
+const COLOR_MODES := ["realistic", "depth", "velocity", "water surface"]
+const HELP := """1 bird   2 fly   3 walk        right-drag look / orbit    middle-drag pan    wheel zoom or speed
+W A S D move    Q E down/up    Shift faster        left-click a cross-section for details
+Space play/pause    , . hydrograph speed    [ ] ripple speed    - = vertical exaggeration
+C colour mode    X cross-sections    T tracers    G ground    R reset view    O open    H help"""
+
+var units := Units.new()
+var info := Label.new()
+var help := Label.new()
+var map := MapView.new()
+var probe := ProbePanel.new()
+var legend := Legend.new()
+
+var _play := Button.new()
+var _slider := HSlider.new()
+var _clock := Label.new()
+var _playback: Playback
+var _package: RiverPackage
+
+
+func _ready() -> void:
+	var root := Control.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(root)
+	for label: Label in [info, help]:
+		label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+		label.add_theme_constant_override("outline_size", 5)
+		label.add_theme_font_size_override("font_size", 14)
+		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		root.add_child(label)
+	info.position = Vector2(14, 10)
+	help.text = HELP
+	_anchor(help, Vector2(0, 1), Rect2(14, -138, 800, 84))
+	_anchor(map, Vector2(1, 0), Rect2(-314, 14, 300, 220))
+	_anchor(probe, Vector2(1, 1), Rect2(-474, -482, 460, 420))
+	_anchor(legend, Vector2(1, 0), Rect2(-314, 244, 300, 66))
+	map.picked.connect(func(x: float, z: float) -> void: map_picked.emit(x, z))
+	for control: Control in [map, probe, legend]:
+		root.add_child(control)
+	probe.visible = false
+
+	var bar := HBoxContainer.new()
+	bar.anchor_top = 1.0
+	bar.anchor_right = 1.0
+	bar.anchor_bottom = 1.0
+	bar.offset_left = 14
+	bar.offset_right = -14
+	bar.offset_top = -44
+	bar.offset_bottom = -10
+	bar.add_theme_constant_override("separation", 12)
+	root.add_child(bar)
+	var open := Button.new()
+	open.text = "Open…"
+	open.focus_mode = Control.FOCUS_NONE
+	open.pressed.connect(func() -> void: open_requested.emit())
+	bar.add_child(open)
+	_play.custom_minimum_size.x = 70
+	_play.focus_mode = Control.FOCUS_NONE
+	_play.pressed.connect(func() -> void: _playback.playing = not _playback.playing)
+	bar.add_child(_play)
+	_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_slider.focus_mode = Control.FOCUS_NONE
+	_slider.value_changed.connect(func(value: float) -> void: _playback.seek(value))
+	bar.add_child(_slider)
+	_clock.custom_minimum_size.x = 300
+	bar.add_child(_clock)
+
+
+func _anchor(control: Control, corner: Vector2, rect: Rect2) -> void:
+	control.anchor_left = corner.x
+	control.anchor_right = corner.x
+	control.anchor_top = corner.y
+	control.anchor_bottom = corner.y
+	control.offset_left = rect.position.x
+	control.offset_top = rect.position.y
+	control.offset_right = rect.end.x
+	control.offset_bottom = rect.end.y
+	control.size = rect.size
+
+
+func setup(package: RiverPackage, playback: Playback, rig: CameraRig) -> void:
+	_package = package
+	_playback = playback
+	units.us = package.manifest["units"] == "US"
+	_slider.min_value = playback.start
+	_slider.max_value = playback.end
+	_slider.step = 0.0
+	map.setup(package, rig)
+	probe.setup(package, units)
+
+
+func update(rig: CameraRig, color_mode: int) -> void:
+	_play.text = "Pause" if _playback.playing else "Play"
+	_slider.set_value_no_signal(_playback.time)
+	var hours := _playback.time / 3600.0
+	_clock.text = "start %s  +%.2f h" % [_package.manifest["start"], hours]
+	var lines := [
+		"%s   ·   %s" % [_package.manifest["name"], CameraRig.NAMES[rig.mode]],
+		"hydrograph ×%.0f   ripples and tracers ×%.2f   %d fps" % [
+				_playback.speed, _playback.flow_speed, Engine.get_frames_per_second()],
+	]
+	if rig.exaggeration != 1.0:
+		lines.append("VERTICAL EXAGGERATION ×%.1f" % rig.exaggeration)
+	for note: String in _package.manifest["notes"]:
+		lines.append("note: " + note)
+	info.text = "\n".join(lines)
+	_update_legend(color_mode)
+	probe.time = _playback.time
+	probe.queue_redraw()
+
+
+func _update_legend(color_mode: int) -> void:
+	legend.visible = color_mode > 0
+	if color_mode == 0:
+		return
+	var limits: Dictionary = _package.manifest["max"]
+	var datum := float(_package.manifest["origin"][2])
+	legend.title = COLOR_MODES[color_mode]
+	match color_mode:
+		1:
+			legend.low = units.length(0.0)
+			legend.high = units.length(limits["depth"])
+		2:
+			legend.low = units.speed(0.0)
+			legend.high = units.speed(limits["velocity"])
+		3:
+			legend.low = units.length(float(limits["stage_low"]) + datum)
+			legend.high = units.length(float(limits["stage_high"]) + datum)
+	legend.queue_redraw()

@@ -1,0 +1,57 @@
+class_name MapView
+extends Control
+## Overview map of the centerlines with the camera position. Click to jump.
+
+signal picked(x: float, z: float)
+
+var rig: CameraRig
+var _lines: Array[PackedVector2Array] = []
+var _origin := Vector2.ZERO
+var _scale := 1.0
+
+
+func setup(package: RiverPackage, camera_rig: CameraRig) -> void:
+	rig = camera_rig
+	_lines.clear()
+	var low := Vector2(INF, INF)
+	var high := -low
+	for reach: Dictionary in package.manifest["reaches"]:
+		var line := PackedVector2Array()
+		for p: Array in reach["centerline"]:
+			var point := Vector2(p[0], p[1])
+			low = low.min(point)
+			high = high.max(point)
+			line.append(point)
+		_lines.append(line)
+	var span := (high - low).max(Vector2.ONE)
+	_scale = minf((size.x - 20.0) / span.x, (size.y - 20.0) / span.y)
+	_origin = (low + high) / 2.0
+
+
+func _to_map(point: Vector2) -> Vector2:
+	return (point - _origin) * _scale + size / 2.0
+
+
+func _draw() -> void:
+	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.55))
+	for line in _lines:
+		var shown := PackedVector2Array()
+		for p in line:
+			shown.append(_to_map(p))
+		draw_polyline(shown, Color(0.35, 0.7, 1.0), 2.5, true)
+	if rig != null:
+		var at := _to_map(rig.plan_position()).clamp(Vector2.ZERO, size)
+		var ahead := Vector2(sin(rig.yaw), -cos(rig.yaw))
+		draw_colored_polygon(PackedVector2Array([at + ahead * 10.0, at + ahead.rotated(2.5) * 7.0,
+				at + ahead.rotated(-2.5) * 7.0]), Color(1.0, 0.85, 0.2))
+
+
+func _process(_delta: float) -> void:
+	queue_redraw()
+
+
+func _gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		var point: Vector2 = ((event as InputEventMouseButton).position - size / 2.0) / _scale + _origin
+		picked.emit(point.x, point.y)
+		accept_event()
