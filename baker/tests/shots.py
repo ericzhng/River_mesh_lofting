@@ -5,9 +5,11 @@ change. It is a tool, not a test.
 
 Needs Godot (set ``GODOT`` to its console executable) and a graphics card. Run from ``baker/``:
 
-    python tests/shots.py -o out/shots [--truth E:/2026-water/HECRAS-1D2D] [--only weir bridge]
+    python tests/shots.py -o out/shots [--truth E:/2026-water/HECRAS-1D2D] [--large] [--only weir bridge]
 
 ``--truth`` adds views of a 2D floodplain with a surveyed raster, which is not part of this repository.
+``--large`` adds views of a made-up 2D model at the largest size the viewer is meant for: 100,000 cells,
+289 output times and a terrain.
 
 Author: Hui Zhang
 Contact: buaa.zhanghui@gmail.com
@@ -34,6 +36,7 @@ from test_package import GODOT, VIEWER
 
 from riverbake import package
 from riverbake.hecras import read_plan
+from riverbake.model import Area, Model, Results
 
 logger = logging.getLogger("shots")
 
@@ -47,6 +50,9 @@ FIXTURES = {
     "coupled": "c06_network",
     "island": "r11_island",
 }
+LARGE_CELLS = (400, 250)  # columns and rows of the made-up model's cells
+LARGE_SIDE = 10.0  # [m]
+LARGE_TIMES = 289  # a day every five minutes
 
 
 class Baked:
@@ -176,18 +182,78 @@ VIEWS = [
     View("island", "island", _area_view(0.4, 0.0, -35.0)),
     View("flood", "flood", _area_view(0.35, 70.0, -20.0)),
     View("flood_depth", "flood", _area_view(0.9, 0.0, -89.0)),
+    View("large", "large", _area_view(0.3, 70.0, -22.0)),
+    View("large_above", "large", _area_view(0.75, 0.0, -89.0)),
 ]
 
 
-def _bake(job: tuple[Path, Path | None, Path]) -> None:
+def _valley(x: np.ndarray, y: np.ndarray) -> np.ndarray:
+    """Ground of the made-up model [m]: a meandering channel 4 m deep in a plain that rises to the sides."""
+    away = np.abs(y - 1250.0 - 300.0 * np.sin(x / 500.0))
+    banks = 4.0 * np.clip((away - 40.0) / 60.0, 0.0, 1.0) + 0.004 * np.maximum(away - 100.0, 0.0)
+    return np.asarray(30.0 - 0.002 * x + banks + 0.3 * np.sin(x / 37.0) * np.sin(y / 53.0))
+
+
+def _large_model() -> Model:
+    """A 2D area of square cells with a flood wave over its channel and plain."""
+    columns, rows = LARGE_CELLS
+    gx, gy = np.meshgrid(LARGE_SIDE * np.arange(columns + 1), LARGE_SIDE * np.arange(rows + 1))
+    corners = np.column_stack([gx.ravel(), gy.ravel()])
+    index = np.arange(len(corners)).reshape(rows + 1, columns + 1)
+    cells = np.stack([index[:-1, :-1], index[:-1, 1:], index[1:, 1:], index[1:, :-1]], axis=-1).reshape(-1, 4)
+    centres = corners[cells].mean(axis=1)
+    lowest = _valley(centres[:, 0], centres[:, 1]) - 0.2
+    time = np.linspace(0.0, 86400.0, LARGE_TIMES)
+    wave = 1.0 + 4.0 * np.exp(-(((time - 30000.0) / 15000.0) ** 2))
+    stage = np.maximum(30.0 - 0.002 * centres[:, 0] + wave[:, None], lowest)
+    velocity = np.zeros((*stage.shape, 2))
+    velocity[..., 0] = 0.3 * (stage - lowest) ** (2.0 / 3.0)
+    width, height = columns * LARGE_SIDE, rows * LARGE_SIDE
+    area = Area(
+        name="Large",
+        perimeter=np.array([[0.0, 0.0], [width, 0.0], [width, height], [0.0, height]]),
+        facepoints=corners,
+        facepoint_z=_valley(corners[:, 0], corners[:, 1]),
+        cells=cells,
+        centres=centres,
+        min_z=lowest,
+        manning_n=np.full(len(cells), 0.04),
+        stage=stage,
+        velocity=velocity,
+    )
+    none = np.zeros((LARGE_TIMES, 0))
+    results = Results(time, "01JAN2000 00:00:00", none, none)
+    return Model("large", "SI", "", [], [], [], [], results, areas=[area])
+
+
+def _large_terrain(path: Path) -> Path:
+    """The made-up ground as a 2 m raster with some room around the cells."""
+    import rasterio
+
+    x = -50.0 + 2.0 * (np.arange((LARGE_CELLS[0] * LARGE_SIDE + 100.0) // 2) + 0.5)
+    top = LARGE_CELLS[1] * LARGE_SIDE + 50.0
+    y = top - 2.0 * (np.arange((LARGE_CELLS[1] * LARGE_SIDE + 100.0) // 2) + 0.5)
+    values = _valley(*np.meshgrid(x, y)).astype("float32")
+    transform = rasterio.transform.from_origin(-50.0, top, 2.0, 2.0)
+    with rasterio.open(path, "w", driver="GTiff", width=len(x), height=len(y), count=1, dtype="float32",
+                       transform=transform) as data:  # fmt: skip
+        data.write(values, 1)
+    return path
+
+
+def _bake(job: tuple[Path | None, Path | None, Path]) -> None:
     plan, terrain, out = job
-    model = read_plan(plan)
+    if plan is None:
+        model = _large_model()
+        terrain = _large_terrain(out.with_suffix(".tif"))
+    else:
+        model = read_plan(plan)
     package.write(model, package.build_scene(model, package.Options(terrain=terrain)), out)
 
 
 def bake(out: Path, truth: Path | None, wanted: set[str]) -> dict[str, Path]:
     """Write the packages the wanted views need, side by side."""
-    jobs: dict[str, tuple[Path, Path | None, Path]] = {}
+    jobs: dict[str, tuple[Path | None, Path | None, Path]] = {}
     for name, fixture in FIXTURES.items():
         jobs[name] = (DATA / f"{fixture}.p01.hdf", None, out / f"{name}.river")
     demo = DATA / "demo_confluence.p01.hdf"
@@ -196,6 +262,7 @@ def bake(out: Path, truth: Path | None, wanted: set[str]) -> dict[str, Path]:
         model = truth / FLOOD
         jobs["flood"] = (model / "r10_meander_floodplain.p01.hdf", model / "Terrain/Terrain.dem.tif",
                          out / "flood.river")  # fmt: skip
+    jobs["large"] = (None, None, out / "large.river")
     jobs = {name: job for name, job in jobs.items() if name in wanted}
     if "valley" in jobs:
         script = ROOT / "demo/confluence/make_terrain.py"
@@ -234,6 +301,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Pictures and timings of fixed views.")
     parser.add_argument("-o", "--output", type=Path, required=True)
     parser.add_argument("--truth", type=Path, help="HECRAS-1D2D checkout, read only, for the floodplain views")
+    parser.add_argument("--large", action="store_true", help="add a made-up 2D model with 100,000 cells")
     parser.add_argument("--size", default="1920x1080")
     parser.add_argument("--quality", default="high", choices=["low", "medium", "high"])
     parser.add_argument("--frames", type=int, default=240, help="frames timed per view")
@@ -245,7 +313,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=True)
-    views = [v for v in VIEWS if (not args.only or v.name in args.only) and (v.package != "flood" or args.truth)]
+    left_out = ({"flood"} if not args.truth else set()) | ({"large"} if not args.large else set())
+    views = [v for v in VIEWS if (not args.only or v.name in args.only) and v.package not in left_out]
     paths = bake(out, args.truth, {v.package for v in views})
     report = {}
     logger.info("%-14s %7s %7s %7s %7s %9s %9s %6s %10s", "view", "fps", "gpu ms", "cpu ms", "load s", "video MB",
