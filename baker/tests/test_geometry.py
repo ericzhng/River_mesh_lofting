@@ -1,0 +1,138 @@
+"""The meshes against the survey data."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+import shapely
+from conftest import CASES, load
+from scipy.spatial import cKDTree
+
+from riverbake import junction, package
+from riverbake.junction import footprint
+from riverbake.loft import folded
+from riverbake.model import Model
+
+Case = tuple[Model, package.Scene]
+
+
+def test_every_survey_point_is_a_mesh_vertex(case: Case) -> None:
+    model, scene = case
+    vertices = np.concatenate([np.column_stack([s.xy.reshape(-1, 2), s.z.ravel()]) for s in scene.reaches])
+    tree = cKDTree(vertices)
+    for section, placed in zip(model.sections, scene.placement.placed, strict=True):
+        points = np.column_stack([placed.at_station(section.station), section.elevation])
+        distance, _ = tree.query(points)
+        assert distance.max() <= 1.0e-3 + 1e-9, f"{section.key}: {distance.max():.4f} m"
+
+
+def test_area_and_width_match_hec_ras_tables(case: Case) -> None:
+    model, scene = case
+    for section, cols in zip(model.sections, scene.cols, strict=True):
+        levels, areas, widths = section.property_table.T
+        for target in section.elevation.min() + np.array([0.5, 1.0, 2.0]):
+            # Compare at a table level: width jumps between levels where a floodplain goes under.
+            wse = levels[np.argmin(np.abs(levels - target))]
+            if target > levels[-1] or wse > min(section.elevation[0], section.elevation[-1]):
+                continue
+            fine = np.unique(np.r_[np.linspace(cols.station[0], cols.station[-1], 4001), cols.station])
+            depth = np.maximum(wse - np.interp(fine, cols.station, cols.z), 0.0)
+            assert np.trapezoid(depth, fine) == pytest.approx(np.interp(wse, levels, areas), rel=0.01)
+            wet = np.diff(fine)[(depth[:-1] + depth[1:]) > 0].sum()
+            assert wet == pytest.approx(np.interp(wse, levels, widths), rel=0.01)
+
+
+def test_drawn_velocity_carries_the_hec_ras_flow(case: Case) -> None:
+    """Integrate ``v * depth`` over the mesh profile, exactly as the water shader evaluates it."""
+    model, scene = case
+    for i, (section, cols, flows) in enumerate(zip(model.sections, scene.cols, scene.flows, strict=True)):
+        for t in range(1, len(model.results.time_s), 17):
+            wse, q = model.results.stage[t, i], model.results.flow[t, i]
+            fine = np.unique(np.r_[np.linspace(cols.station[0], cols.station[-1], 4001), cols.station])
+            middle = 0.5 * (fine[:-1] + fine[1:])
+            depth = np.maximum(wse - np.interp(middle, cols.station, cols.z), 0.0)
+            unit = flows.phi[t] * depth ** (5.0 / 3.0) / section.roughness(middle)
+            assert float(unit @ np.diff(fine)) == pytest.approx(q, rel=0.01, abs=1e-3), section.key
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_meshes_are_sound(name: str) -> None:
+    model, scene = load(name)
+    assert not any("fold" in note or "do not meet" in note for note in model.notes), model.notes
+    for strip in scene.reaches:
+        assert not folded(strip)
+    for label, mesh in scene.meshes.items():
+        assert np.isfinite(mesh.points).all(), label
+        np.testing.assert_allclose(mesh.weight.sum(axis=1), 1.0, atol=1e-6)
+        assert mesh.sec.min() >= 0 and mesh.sec.max() < len(model.sections)
+        a, b, c = (mesh.xy[mesh.tri[:, k]] for k in range(3))
+        u, v = b - a, c - a
+        area = np.abs(u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0])
+        if label.startswith("junction"):
+            assert area.min() > 1e-6, "upright triangle across the channel"
+
+
+@pytest.mark.parametrize("name", ["u06_junction", "c06_network"])
+def test_reach_and_junction_meshes_share_their_edges(name: str) -> None:
+    model, scene = load(name)
+    for node in model.junctions:
+        patch = scene.meshes[f"junction:{node.name}"]
+        tree = cKDTree(patch.points)
+        for k in node.upstream + node.downstream:
+            mesh = scene.meshes[f"reach:{k}"]
+            columns = scene.reaches[k].z.shape[1]
+            row = mesh.points[-columns:] if k in node.upstream else mesh.points[:columns]
+            distance, _ = tree.query(row)
+            assert distance.max() < 1e-3
+
+
+def test_ground_stays_out_of_the_channel_and_does_not_dip_into_it() -> None:
+    model, scene = load("u06_junction")
+    ground = scene.ground
+    channel = footprint(scene.reaches)
+    centres = ground.points[ground.tri, :2].mean(axis=1)
+    assert not shapely.contains_xy(channel.buffer(-0.5), centres[:, 0], centres[:, 1]).any()
+    # Away from the open ends of the reaches the ground stays at bank height (the walls are 10 m high).
+    ends = np.array(
+        [
+            scene.placement.placed[r.sections[e]].at_station(model.sections[r.sections[e]].station).mean(0)
+            for r in model.reaches
+            for e, outer in ((0, not r.us_junction), (-1, not r.ds_junction))
+            if outer
+        ]
+    )
+    far = np.linalg.norm(ground.points[:, None, :2] - ends[None], axis=2).min(axis=1) > 60.0
+    low_bank = min(s.elevation[0] for s in model.sections)
+    assert ground.points[far, 2].min() > low_bank - 0.1
+
+
+def test_junction_surface_follows_the_lowest_channel() -> None:
+    """Halfway between the rows of the pieces, where triangles cutting across a bank would leave steps.
+
+    Triangulating the demo junction with its 8 m row spacing gives errors up to 0.4 m.
+    """
+    model, scene = load("demo_confluence")
+    [node] = model.junctions
+    width = float(np.median([x.right_bank - x.left_bank for x in model.sections]))  # as the baker does
+    links = junction.connectors(model, scene.placement, scene.cols, node, scene.ds, width)
+    removed, _ = junction.split(model, scene.placement, scene.cols, node, list(scene.reaches))
+    mids = np.concatenate([(0.5 * (s.xy[1:] + s.xy[:-1])).reshape(-1, 2) for s in removed + list(links.values())])
+    lowest = np.full(len(mids), np.inf)
+    for strip in removed + list(links.values()):
+        hit, out = junction._covering(strip, mids, cKDTree(mids))
+        lowest = np.where(hit, np.minimum(lowest, out["z"]), lowest)
+    patch = scene.meshes[f"junction:{node.name}"]
+    a, b, c = (patch.xy[patch.tri[:, k]] for k in range(3))
+    det = (b - a)[:, 0] * (c - a)[:, 1] - (b - a)[:, 1] * (c - a)[:, 0]
+    worst = 0.0
+    for point, level in zip(mids[::7], lowest[::7], strict=True):
+        u = ((point - a)[:, 0] * (c - a)[:, 1] - (point - a)[:, 1] * (c - a)[:, 0]) / det
+        v = ((b - a)[:, 0] * (point - a)[:, 1] - (b - a)[:, 1] * (point - a)[:, 0]) / det
+        # Slivers along straight edges have no area to interpolate in.
+        inside = np.flatnonzero((np.abs(det) > 1e-3) & (u >= -1e-6) & (v >= -1e-6) & (u + v <= 1.0 + 1e-6))
+        if len(inside) == 0:
+            continue
+        t = inside[0]
+        z = patch.z[patch.tri[t]]
+        worst = max(worst, abs(z[0] + u[t] * (z[1] - z[0]) + v[t] * (z[2] - z[0]) - level))
+    assert worst < 0.05

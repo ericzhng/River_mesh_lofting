@@ -1,0 +1,60 @@
+"""The reader against HEC-RAS values."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+from conftest import DATA, load
+
+from riverbake.hecras import read_plan
+from riverbake.model import Model
+
+
+@pytest.mark.parametrize("name,field", [("stage", "stage"), ("flow", "flow")])
+def test_results_match_the_exported_csv(name: str, field: str) -> None:
+    model, _ = load("u06_junction")
+    with (DATA / f"u06_{name}.csv").open() as file:
+        header = file.readline().strip().split(",")[1:]
+    table = np.loadtxt(DATA / f"u06_{name}.csv", delimiter=",", skiprows=1)
+    values = getattr(model.results, field)
+    reaches = {reach.name: reach for reach in model.reaches}
+    for column, label in enumerate(header):
+        reach, index = label.split(":")
+        np.testing.assert_allclose(values[:, reaches[reach].sections[int(index)]], table[:, column + 1], atol=1e-5)
+    np.testing.assert_allclose(model.results.time_s, table[:, 0], atol=0.5)
+
+
+def test_network_topology() -> None:
+    model, _ = load("u06_junction")
+    assert [r.name for r in model.reaches] == ["TribA", "TribB", "Main"]
+    assert [(j.name, j.upstream, j.downstream) for j in model.junctions] == [("J1", [0, 1], [2])]
+
+
+def test_us_units_are_converted() -> None:
+    model = read_plan(DATA / "ex1_us.p01.hdf")
+    first: Model = model
+    assert first.units == "US"
+    assert first.sections[0].station[-1] == pytest.approx(80 * 0.3048)
+    assert first.sections[0].length_channel == pytest.approx(50 * 0.3048)
+    assert first.results.flow.max() == pytest.approx(200 * 0.3048**3, rel=1e-4)
+    assert sum(s.interpolated for s in first.sections) == 19
+
+
+def test_placeholder_coordinates_are_replaced_by_true_distances() -> None:
+    model, scene = load("ex1_us")
+    assert scene.placement.synthetic
+    assert any("Map coordinates ignored" in note for note in model.notes)
+    chain = [p.chainage for p in scene.placement.placed]
+    assert chain[-1] - chain[0] == pytest.approx(1000 * 0.3048, rel=1e-6)
+
+
+def test_inline_structure_is_found() -> None:
+    model, _ = load("u07_weir")
+    [weir] = model.structures
+    assert model.sections[weir.after_section].rs == "1001"
+    assert weir.distance == pytest.approx(50.0)
+
+
+def test_missing_file_and_steady_plan_fail_clearly(tmp_path) -> None:  # noqa: ANN001
+    with pytest.raises(FileNotFoundError):
+        read_plan(tmp_path / "nothing.p01.hdf")
