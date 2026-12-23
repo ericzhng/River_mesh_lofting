@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
+import h5py
 import numpy as np
 import pytest
 import shapely
@@ -185,3 +186,46 @@ def test_the_same_projection_written_by_hecras_and_by_gdal() -> None:
     assert same_projection(gdal, ESRI_WKT)
     for other in (2966, 26916, 32616):  # Indiana West, and UTM zone 16 on two datums
         assert not same_projection(ESRI_WKT, rasterio.crs.CRS.from_epsg(other).to_wkt())
+
+
+def level(height: float) -> Callable[[np.ndarray, np.ndarray], np.ndarray]:
+    return lambda x, _: np.full(x.shape, height)
+
+
+def write_hecras_terrain(folder: Path, priorities: bool) -> Path:
+    """A terrain as HEC-RAS writes it: a survey over part of a coarser model, listed first in the VRT."""
+    write_raster(folder / "survey.tif", 0.0, 100.0, 10, 20, surface=level(1.0))  # the west half
+    write_raster(folder / "model.tif", 0.0, 100.0, 20, 20, surface=level(9.0))
+    sources = "".join(
+        f'<SimpleSource><SourceFilename relativeToVRT="1">{name}</SourceFilename><SourceBand>1</SourceBand>'
+        f'<SrcRect xOff="0" yOff="0" xSize="{width}" ySize="20"/>'
+        f'<DstRect xOff="0" yOff="0" xSize="{width}" ySize="20"/></SimpleSource>'
+        for name, width in (("survey.tif", 10), ("model.tif", 20))
+    )
+    (folder / "ground.vrt").write_text(
+        '<VRTDataset rasterXSize="20" rasterYSize="20"><GeoTransform>0, 5, 0, 100, 0, -5</GeoTransform>'
+        f'<VRTRasterBand dataType="Float32" band="1"><NoDataValue>{NODATA}</NoDataValue>{sources}'
+        "</VRTRasterBand></VRTDataset>"
+    )
+    with h5py.File(folder / "ground.hdf", "w") as hdf:
+        for k, name in enumerate(("survey", "model")):
+            layer = hdf.create_group(f"Terrain/ground.{name}")
+            layer.attrs["File"] = np.bytes_(f"{name}.tif")
+            if priorities:
+                layer.attrs["Priority"] = np.int32(k)
+    return folder / "ground.vrt"
+
+
+@pytest.mark.parametrize("priorities", [True, False])
+def test_hecras_terrain_is_read_in_its_order_of_priority(tmp_path: Path, priorities: bool) -> None:
+    found = Terrain(write_hecras_terrain(tmp_path, priorities))
+    points = np.array([[22.0, 50.0], [77.0, 50.0]])
+    np.testing.assert_allclose(found.sample(points, 5.0), [1.0, 9.0])  # the survey, and the model beyond it
+    assert found.bounds == pytest.approx((0.0, 0.0, 100.0, 100.0))
+
+
+def test_other_vrt_is_read_as_written(tmp_path: Path) -> None:
+    path = write_hecras_terrain(tmp_path, True)
+    path.with_suffix(".hdf").unlink()
+    found = Terrain(path)
+    np.testing.assert_allclose(found.sample(np.array([[22.0, 50.0]]), 5.0), [9.0])  # the later source is on top
