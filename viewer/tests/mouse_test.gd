@@ -2,7 +2,7 @@ extends SceneTree
 ## Drive the viewer with mouse events: godot --headless --script res://tests/mouse_test.gd -- file
 
 const NEAR := 2.0  # [px]
-const CHECKS := 35  # a script error skips checks without failing, so count them
+const CHECKS := 36  # a script error skips checks without failing, so count them
 
 var _main: Node
 var _rig: CameraRig
@@ -30,6 +30,7 @@ func _run() -> void:
 	_flight()
 	_walking()
 	_overview_map()
+	_reopen()
 	var passed := _failures == 0 and _checks == CHECKS
 	print("MOUSE ok" if passed else "MOUSE %d failures in %d of %d checks" % [_failures, _checks, CHECKS])
 	quit(0 if passed else 1)
@@ -142,6 +143,14 @@ func _overview_map() -> void:
 			var ground: Variant = _rig._ground_at(spot[0], spot[1])
 			var at := Vector2.INF if ground == null else _on_screen(Vector3(spot[0], ground, spot[1]))
 			_check(at.distance_to(centre) < NEAR, "the view is centred on the clicked spot")
+
+
+## Opening another file keeps the colour mode that the legend shows.
+func _reopen() -> void:
+	_main._set_color_mode(2)
+	_main.open(OS.get_cmdline_user_args()[0])
+	var shown: int = _main.builder.water_material.get_shader_parameter("color_mode")
+	_check(shown == 2, "the colour mode survives opening a file")
 
 
 func _pan_keeps_hold(

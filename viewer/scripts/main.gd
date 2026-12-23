@@ -82,6 +82,7 @@ func open(path: String) -> void:
 	rig.frame_model(bounds)
 	_sun.directional_shadow_max_distance = clampf(bounds.size.length(), 200.0, 2000.0)
 	hud.setup(package, playback, rig)
+	_set_color_mode(_color_mode)  # the new water material starts realistic
 	_apply_options()
 
 
