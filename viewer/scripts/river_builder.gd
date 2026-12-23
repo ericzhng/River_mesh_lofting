@@ -54,6 +54,7 @@ func build(river: RiverPackage) -> void:
 		if not draped.has(mesh_name):
 			var material := ShaderMaterial.new()
 			material.shader = bed_shader
+			_set_ground_textures(material)
 			if river.mesh_kinds[mesh_name] == "junction":
 				_patch_materials.append(material)
 			_land_materials.append(material)
@@ -66,6 +67,7 @@ func build(river: RiverPackage) -> void:
 		var material := ShaderMaterial.new()
 		material.shader = preload("res://shaders/ground.gdshader")
 		_land_materials.append(material)
+		_set_ground_textures(material)
 		ground_node = _instance(river.ground, material)
 		_add_body(river.ground)
 	_build_structures()
@@ -102,6 +104,11 @@ func set_overlay(shown: bool) -> void:
 	overlay.visible = shown
 	for material in _patch_materials:
 		material.set_shader_parameter("estimate_tint", 1.0 if shown else 0.0)
+
+
+func _set_ground_textures(material: ShaderMaterial) -> void:
+	material.set_shader_parameter("ground_colour", preload("res://textures/ground_colour.jpg"))
+	material.set_shader_parameter("ground_normal", preload("res://textures/ground_normal.jpg"))
 
 
 func _set_results(material: ShaderMaterial) -> void:

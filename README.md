@@ -130,6 +130,7 @@ The tests use trimmed HEC-RAS results in `baker/tests/data/`. Some run the viewe
 | 2D velocity | One vector per cell, fitted to the HEC-RAS velocities normal to its faces |
 | Ground inside 2D cells | The terrain raster if one is given (`--terrain`), so the shoreline is as detailed as the raster (read at up to 4,096 points a side); otherwise flat between the cell corners and a centre estimated from them and the cell's lowest point |
 | Ground beyond the sections | The terrain raster if one is given, eased into the bank heights next to the channel and thinned where it is flat (within a few centimetres, more on very rough ground); otherwise decoration only |
+| Grass, mud, gravel, rock and concrete | Decoration, chosen by slope and Manning's n: not a record of what covers the ground ([texture sources](viewer/textures/SOURCES.md)) |
 
 ## Limits
 
