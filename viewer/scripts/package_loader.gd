@@ -38,6 +38,8 @@ var cell_edges: Dictionary = {}  # mesh name -> PackedVector3Array of side ends
 var _lookup: PackedInt32Array
 var _width := 0  # cells in one texture row
 var ground: ArrayMesh
+var sides: ArrayMesh  # walls of the block of land; null without ground
+var water_faces: Array[ArrayMesh] = []  # where the land is cut across a river
 var solids: Dictionary = {}  # name -> ArrayMesh of a structure or gate
 var lanes_position: ImageTexture
 var lanes_data: ImageTexture
@@ -116,6 +118,10 @@ func unpack() -> void:
 		mesh_kinds[mesh_name] = entry["kind"]
 	if manifest["has_ground"]:
 		ground = _ground_mesh()
+	if manifest.get("has_sides", false):
+		sides = _solid_mesh("sides")
+	for face_name: String in manifest.get("water_faces", []):
+		water_faces.append(_channel_mesh(face_name))
 	for structure: Dictionary in manifest["structures"]:
 		solids[structure["mesh"]] = _solid_mesh(structure["mesh"])
 		for gate: Dictionary in structure["gates"]:

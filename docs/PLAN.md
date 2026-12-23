@@ -81,6 +81,11 @@ JSON manifest plus float32, int32 and uint16 arrays; its format number is 3.
 - `terrain.py`, `apron.py`: ground from a GeoTIFF or VRT, eased into the bank heights. A point stays
   only where the ground bends by more than 2 cm (at most 300,000 points); under 2D areas the ground is
   sunk by the same amount, so it does not show through the water.
+- `photo.py`: the part of an aerial photo that covers the model, compressed to DXT1 with its mipmaps
+  while baking (the exported app cannot compress textures), and a mask that hides it where water stands
+  at the lowest level of the run.
+- `block.py`: the ground is cut straight at the ends of the river and gets sides down to a flat base;
+  a face of water stands on the bed of each cut end.
 - `structures.py`: inline structures, bridges, culverts and gates from HEC-RAS geometry; gates move
   by the computed openings.
 - `compare.py`: the water level difference from a second plan, shown as a colour mode.
@@ -117,7 +122,9 @@ before and after each step.
   refined where it bends, 16-bit 2D results, loading in the background. On the made-up model with
   100,000 cells, 289 times and terrain (RTX 3080, 2560×1440, High): 228 frames per second, loaded in
   1.3 s. Laptop speed still to be measured.
-- [ ] 3. Ground textures, aerial photo (`--image`), no seam at the sections, the land as a block.
+- [x] 3. Ground textures, aerial photo (`--image`), no seam at the sections, the land as a block. A
+  made-up 8,192 pixel photo takes about 15 s to bake; low quality takes 1.46 to 1.54 ms per frame on
+  the made-up valley (target 1.5 ms), to be measured again after step 4.
 - [ ] 4. Water: rippled texture, path-length colour, screen-space reflections, foam, streaks.
 - [ ] 5. Reading values: one colour table, maximum flood, long profile, arrows, date and time, toolbar.
 - [ ] 6. Saved views, map view, pictures up to 8K with title and scale bar, videos.
@@ -143,8 +150,8 @@ Testing:
 - Only HEC-RAS 7.0.2 results have been tried.
 - The GitHub workflow has not run yet, and nothing has been tried on Linux or macOS.
 - Multi-profile steady plans and plan comparison were tested on altered copies of real results.
-- Terrain has been tried on the made-up demo valley and small validation rasters, not a surveyed
-  terrain of a real river.
+- Terrain and aerial photo have been tried on made-up ones and small validation rasters, not a
+  surveyed terrain or a photo of a real river.
 
 ## Next
 

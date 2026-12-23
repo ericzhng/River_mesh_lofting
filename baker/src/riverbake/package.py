@@ -15,7 +15,7 @@ from typing import Any
 import numpy as np
 import shapely
 
-from . import apron, compare, flow, junction, photo, structures
+from . import apron, block, compare, flow, junction, photo, structures
 from . import areas as cell_meshes
 from .hecras import FOOT
 from .layout import Layout, layout
@@ -60,6 +60,8 @@ class Scene:
     areas: list[cell_meshes.AreaMesh]
     lookup: cell_meshes.Lookup | None
     heights: cell_meshes.Heights | None  # ground under the 2D areas that lie on the terrain
+    ends: list[block.End]  # where the land is cut at an end of the river
+    sides: np.ndarray | None  # (T, 3, 3) walls of the block of land, east, north, elevation
     photo: photo.Photo | None = None  # aerial photo, hidden where the lowest water stands
 
 
@@ -114,6 +116,8 @@ def build_scene(model: Model, options: Options) -> Scene:
         first += len(area.cells)
 
     ground = None
+    ends: list[block.End] = []
+    sides = None
     draped: list[Area] = []
     outlines = [shapely.make_valid(shapely.Polygon(a.perimeter)) for a in model.areas]
     reach_of_land = (3.0, 30.0, 300.0) if terrain is None else (15.0, 500.0, 2000.0)
@@ -132,14 +136,18 @@ def build_scene(model: Model, options: Options) -> Scene:
         own = [o for o, m in zip(outlines, cells, strict=True) if m.bed]
         under = [o for o, m in zip(outlines, cells, strict=True) if not m.bed]
         draped = [a for a, m in zip(model.areas, cells, strict=True) if not m.bed]
+        ends = block.free_ends(model, full, apron_width, shapely.union_all(outlines))
+        channel = shapely.union_all(footprint + own)
         ground = apron.build(
-            shapely.union_all(footprint + own),
+            channel,
             np.concatenate(rim) if rim else np.zeros((0, 3)),
             apron_width,
             terrain,
             shapely.union_all(under),
             np.concatenate(rough) if rough else None,
+            shapely.union_all([end.cap for end in ends]) if ends else None,
         )
+        sides = block.sides(ground.points, ground.tri, channel, full, ends)
 
     scene = Scene(
         placement,
@@ -155,6 +163,8 @@ def build_scene(model: Model, options: Options) -> Scene:
         cells,
         cell_meshes.lookup(model.areas) if model.areas else None,
         cell_meshes.heights(draped, terrain) if draped and terrain is not None else None,
+        ends,
+        sides,
     )
     scene.photo = _photo(model, scene, options, terrain)
     return scene
@@ -401,6 +411,11 @@ def write(model: Model, scene: Scene, path: str | Path, other: Model | None = No
         arrays["ground/normal"] = turn(ground.normals())
         arrays["ground/index"] = scene.ground.tri
         arrays["ground/bank"] = scene.ground.bank
+    faces = []
+    if scene.sides is not None:
+        arrays["sides/position"] = local(scene.sides.reshape(-1, 3))
+        for i, end in enumerate(scene.ends):
+            faces.append(_water_face(block.water_face(scene.reaches[end.reach], end.row), f"face_{i}", local, arrays))
     a, b, times = results_arrays(model, scene, z0)
     arrays["results_a"], arrays["results_b"] = a, b
     position, lane_data, lengths = lanes(scene)
@@ -494,6 +509,8 @@ def write(model: Model, scene: Scene, path: str | Path, other: Model | None = No
         "n_sections": len(model.sections),
         "meshes": mesh_names,
         "has_ground": scene.ground is not None,
+        "has_sides": scene.sides is not None,
+        "water_faces": faces,
         "lanes": {"count": len(lengths), "samples": position.shape[1], "lengths": lengths.tolist()},
         "bounds": {"min": everything.min(axis=0).tolist(), "max": everything.max(axis=0).tolist()},
         "max": {
@@ -529,6 +546,17 @@ def write(model: Model, scene: Scene, path: str | Path, other: Model | None = No
         for name, data in pictures.items():
             archive.writestr(name, data)
     return path
+
+
+def _water_face(mesh: Mesh, name: str, local: Callable[[np.ndarray], np.ndarray], arrays: dict[str, np.ndarray]) -> str:
+    """Add one face of water to ``arrays``; returns its name."""
+    arrays[f"{name}/position"] = local(mesh.points)
+    arrays[f"{name}/normal"] = np.zeros_like(mesh.points)  # the water shader needs none
+    arrays[f"{name}/sections"] = mesh.sec
+    arrays[f"{name}/weights"] = mesh.weight
+    arrays[f"{name}/data"] = np.column_stack([mesh.d, mesh.n, mesh.flow[:, 0], mesh.flow[:, 1]])
+    arrays[f"{name}/index"] = mesh.tri
+    return name
 
 
 def _structures(

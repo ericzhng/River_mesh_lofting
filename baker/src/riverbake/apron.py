@@ -40,6 +40,7 @@ def build(
     terrain: Terrain | None = None,
     covered: shapely.Geometry | None = None,
     roughness: np.ndarray | None = None,
+    cut: shapely.Geometry | None = None,
 ) -> Ground:
     """Blend outward from the channel edge.
 
@@ -51,6 +52,7 @@ def build(
         covered: Plan area of the 2D areas that lie on the terrain. The ground runs under them as the
             terrain has it, sunk by as much as it may be off, so that it does not show through the water.
         roughness: (N,) Manning's n at ``vertices``, for the look of the ground next to them.
+        cut: Plan area the ground leaves out as well, such as beyond the ends of a river.
 
     Returns:
         The apron mesh, which does not overlap ``area``.
@@ -60,6 +62,8 @@ def build(
     area = shapely.buffer(shapely.buffer(area, SLIT, join_style="mitre"), -SLIT, join_style="mitre")
     covered = shapely.Polygon() if covered is None else covered
     domain = shapely.buffer(shapely.union(area, covered), width)
+    if cut is not None:
+        domain = shapely.difference(domain, cut)
     if terrain is None:
         xy, z = _plain(area, domain, vertices, width / 10.0)
     else:
@@ -72,7 +76,7 @@ def build(
     bank = np.zeros((len(xy), 2))
     if roughness is not None and not area.is_empty:
         bank = _bank_look(area, vertices, roughness, xy, min(width / 4.0, 25.0))
-    return Ground(np.column_stack([xy, z]), drop_upright(xy - xy.mean(axis=0), tri), bank)
+    return Ground(np.column_stack([xy, z]), drop_upright(xy - xy.mean(axis=0), tri, 1.0e-3), bank)
 
 
 def _bank_look(
@@ -119,6 +123,7 @@ def _plain(
     ring = shapely.get_coordinates(shapely.segmentize(shapely.boundary(domain), step))
     free = shapely.difference(domain, shapely.buffer(area, 0.4 * step))
     grid = grid[shapely.contains_xy(free, grid[:, 0], grid[:, 1])]
+    ring = ring[~shapely.dwithin(area, shapely.points(ring), 0.4 * step)]
     outer = np.unique(np.round(np.concatenate([grid, ring]), 4), axis=0)
     outer_z = _spread(cKDTree(edge), edge_z, outer)
     return np.concatenate([edge, outer]), np.concatenate([edge_z, outer_z])
@@ -152,6 +157,8 @@ def _draped(
         nearest = distance_transform_edt(missing, return_distances=False, return_indices=True)
         height = height[tuple(nearest)]
     ring = shapely.get_coordinates(shapely.segmentize(shapely.boundary(domain), coarse))
+    # Where the land is cut, its outline runs across the channel, which has its own points there.
+    ring = ring[~shapely.dwithin(area, shapely.points(ring), 0.6 * spacing)]
     ring_z = heights(ring)
     column, row = np.rint((ring - [x0, y0]) / spacing).astype(int).T
     ring_z = np.where(np.isfinite(ring_z), ring_z, height[row.clip(0, rows - 1), column.clip(0, columns - 1)])

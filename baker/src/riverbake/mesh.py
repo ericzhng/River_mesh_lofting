@@ -46,15 +46,18 @@ def drop_degenerate(points: np.ndarray, tri: np.ndarray) -> np.ndarray:
     return np.asarray(tri[np.linalg.norm(np.cross(b - a, c - a), axis=1) > 1e-8])
 
 
-def drop_upright(xy: np.ndarray, tri: np.ndarray) -> np.ndarray:
+def drop_upright(xy: np.ndarray, tri: np.ndarray, thinnest: float = 0.0) -> np.ndarray:
     """Triangles that cover some plan area.
 
     A triangulation of plan points can join three points of one straight row; at different elevations
-    that stands up as a curtain across the channel.
+    that stands up as a curtain across the channel. Triangles narrower than ``thinnest`` [m] in plan go too,
+    for points that lie on a straight line only to within rounding.
     """
     a, b, c = xy[tri[:, 0]], xy[tri[:, 1]], xy[tri[:, 2]]
     u, v = b - a, c - a
-    return np.asarray(tri[np.abs(u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]) > 1e-6])
+    twice = np.abs(u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0])
+    longest = np.max([np.linalg.norm(side, axis=1) for side in (u, v, c - b)], axis=0)
+    return np.asarray(tri[(twice > 1e-6) & (twice > thinnest * longest)])
 
 
 def strip_triangles(rows: int, cols: int) -> np.ndarray:

@@ -16,6 +16,7 @@ var bodies := Node3D.new()  # unscaled collision shapes for walking
 
 var _bed_materials := {}  # mesh kind -> ShaderMaterial
 var _land_materials: Array[ShaderMaterial] = []  # beds and ground
+var _face_material := ShaderMaterial.new()  # faces of water where the land is cut
 var _gates: Array[Dictionary] = []  # moving leaves: node, sign, opening series
 
 
@@ -35,6 +36,7 @@ func build(river: RiverPackage) -> void:
 		_set_results(water_material)
 		if not river.comparison.is_empty():
 			water_material.set_shader_parameter("results_c", river.texture_c)
+	_build_water_faces()
 	if not river.areas.is_empty():
 		area_material.set_shader_parameter("cells", true)
 		_set_cells(area_material)
@@ -64,6 +66,11 @@ func build(river: RiverPackage) -> void:
 		_set_photo(material)
 		ground_node = _instance(river.ground, material)
 		_add_body(river.ground)
+		if river.sides != null:
+			var sides := MeshInstance3D.new()
+			sides.mesh = river.sides
+			sides.material_override = _solid(Color(0.33, 0.27, 0.21), 0.0, 1.0)
+			ground_node.add_child(sides)  # hidden with the ground
 	_build_structures()
 	_build_overlay()
 	add_child(overlay)
@@ -75,12 +82,32 @@ func build(river: RiverPackage) -> void:
 	set_overlay(false)
 
 
+func _build_water_faces() -> void:
+	if package.water_faces.is_empty():
+		return
+	_face_material.shader = preload("res://shaders/water_wall.gdshader")
+	_face_material.render_priority = 1
+	_set_results(_face_material)
+	for key: String in ["depth", "velocity"]:
+		_face_material.set_shader_parameter("max_" + key, float(package.manifest["max"][key]))
+	for key: String in ["stage_low", "stage_high"]:
+		_face_material.set_shader_parameter(key, float(package.manifest["max"][key]))
+	if not package.comparison.is_empty():
+		_face_material.set_shader_parameter("results_c", package.texture_c)
+		_face_material.set_shader_parameter("max_change", float(package.comparison["max_change"]))
+	for mesh in package.water_faces:
+		var face := _instance(mesh, _face_material)
+		face.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		face.custom_aabb = _water_bounds(mesh)
+
+
 func update(playback: Playback, delta: float) -> void:
 	var frame := package.frame_of(playback.time)
 	_move_gates(frame)
 	for material: ShaderMaterial in [water_material, area_material]:
 		material.set_shader_parameter("frame", frame)
 		material.set_shader_parameter("flow_time", playback.flow_time)
+	_face_material.set_shader_parameter("frame", frame)
 	for material: ShaderMaterial in _bed_materials.values():
 		material.set_shader_parameter("frame", frame)
 	for material: ShaderMaterial in [tracer_process, cell_tracer_process]:
@@ -92,6 +119,7 @@ func update(playback: Playback, delta: float) -> void:
 func set_color_mode(mode: int) -> void:
 	water_material.set_shader_parameter("color_mode", mode)
 	area_material.set_shader_parameter("color_mode", mode)
+	_face_material.set_shader_parameter("color_mode", mode)
 	for material in _land_materials:
 		material.set_shader_parameter("map_mode", mode > 0)
 

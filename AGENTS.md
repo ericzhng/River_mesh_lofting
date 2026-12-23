@@ -42,7 +42,7 @@ Tool-agnostic instructions for AI coding agents (Claude Code, Antigravity, Gemin
 
 | Path | Purpose | Agent may edit? |
 |---|---|---|
-| `baker/src/riverbake/` | Converter: `hecras` (reader), `model`, `layout`, `loft`, `junction`, `areas` (2D), `structures`, `terrain`, `apron`, `flow`, `compare`, `package`, `cli` | Yes |
+| `baker/src/riverbake/` | Converter: `hecras` (reader), `model`, `layout`, `loft`, `junction`, `areas` (2D), `structures`, `terrain`, `apron`, `block`, `photo`, `flow`, `compare`, `package`, `cli` | Yes |
 | `baker/tests/` | pytest suite, including tests that run the viewer headless | Yes |
 | `baker/tests/data/` | Trimmed HEC-RAS results; rebuild with `tests/make_fixtures.py` | Only that way |
 | `viewer/` | Godot project: `scenes/`, `scripts/`, `shaders/`, `textures/`, `tests/` | Yes (`.godot/` no) |

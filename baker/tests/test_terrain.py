@@ -109,7 +109,7 @@ def test_ground_follows_the_terrain_and_meets_the_bank(tmp_path: Path, extent: t
 
 def test_ground_is_thinned_where_flat_and_keeps_a_dyke(tmp_path: Path, extent: tuple) -> None:
     model = read_plan(DATA / "u06_junction.p01.hdf")
-    crest = min(s.cut_line[:, 0].min() for s in model.sections) - 200.0
+    crest = float(np.median([s.cut_line[:, 0].mean() for s in model.sections]))  # across the valley
 
     def dyke(x: np.ndarray, y: np.ndarray) -> np.ndarray:
         return plane(x, y) + 3.0 * np.clip(1.0 - np.abs(x - crest) / 20.0, 0.0, 1.0)
@@ -124,6 +124,8 @@ def test_ground_is_thinned_where_flat_and_keeps_a_dyke(tmp_path: Path, extent: t
     places = rng.uniform(low, high, (20_000, 2))
     distance = shapely.distance(shapely.points(places), channel)
     places = places[(distance > 40.0) & (distance < 400.0)]
+    beyond = shapely.union_all([end.cap for end in scene.ends])  # the land is cut there
+    places = places[~shapely.contains_xy(beyond, places[:, 0], places[:, 1])]
     ground = LinearNDInterpolator(points[:, :2], points[:, 2])(places)
     error = np.abs(ground - Terrain(path).sample(places, CELL))
     assert np.quantile(error, 0.99) < 0.1 and error.max() < 1.0
