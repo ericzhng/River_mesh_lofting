@@ -1,4 +1,8 @@
-"""Ground around the surveyed channel: a plain apron, or a terrain raster. Visual only."""
+"""Ground around the surveyed channel: a plain apron, or a terrain raster. Visual only.
+
+A terrain is read on a fine grid and thinned: a point stays only where the ground would be off by more than
+:data:`TOLERANCE` without it, so flat land takes few triangles and banks and dykes keep theirs.
+"""
 
 from __future__ import annotations
 
@@ -14,6 +18,8 @@ from .terrain import Terrain
 SLIT = 0.05  # slits narrower than twice this are closed [m]
 ON_RIM = 1.0e-3  # a vertex this close to the outline lies on it; wall tops and bottoms are closer still [m]
 MAX_TERRAIN_POINTS = 300_000
+TERRAIN_SAMPLES = 4_000_000  # most places the terrain is read at
+TOLERANCE = 0.02  # height a terrain point must add to be kept [m]
 
 
 @dataclass
@@ -40,15 +46,38 @@ def build(area: shapely.Geometry, vertices: np.ndarray, width: float, terrain: T
     # channel; the apron would follow it down to the bed. Close such slits first.
     area = shapely.buffer(shapely.buffer(area, SLIT, join_style="mitre"), -SLIT, join_style="mitre")
     domain = shapely.buffer(area, width)
-    step = width / 10.0
-    if terrain is not None:
-        # As fine as the raster, within a vertex budget.
-        step = min(step, max(terrain.resolution, float(np.sqrt(domain.area / MAX_TERRAIN_POINTS)), 1.0))
-    # The union drops collinear vertices, so straight banks need points put back along them.
-    edge = shapely.get_coordinates(shapely.segmentize(shapely.boundary(area), 0.5 * step))
-    edge = np.unique(np.round(edge, 4), axis=0)
-    edge_z = _bank_height(area, vertices, edge)
+    if terrain is None:
+        xy, z = _plain(area, domain, vertices, width / 10.0)
+    else:
+        xy, z = _draped(area, domain, vertices, width, terrain)
+    tri = Delaunay(xy - xy.mean(axis=0)).simplices
+    centres = xy[tri].mean(axis=1)
+    free = shapely.difference(shapely.buffer(domain, 1e-3), area)
+    shapely.prepare(free)
+    tri = tri[shapely.contains_xy(free, centres[:, 0], centres[:, 1])]
+    return Ground(np.column_stack([xy, z]), drop_upright(xy - xy.mean(axis=0), tri))
 
+
+def _rim(area: shapely.Geometry, vertices: np.ndarray, spacing: float) -> tuple[np.ndarray, np.ndarray]:
+    """Points along the outline at most ``spacing`` apart, with the elevation of the channel rim there."""
+    # The union drops collinear vertices, so straight banks need points put back along them.
+    edge = shapely.get_coordinates(shapely.segmentize(shapely.boundary(area), spacing))
+    edge = np.unique(np.round(edge, 4), axis=0)
+    return edge, _bank_height(area, vertices, edge)
+
+
+def _spread(tree: cKDTree, values: np.ndarray, points: np.ndarray) -> np.ndarray:
+    """Values at the points of ``tree``, averaged with inverse-distance weights."""
+    distance, ids = tree.query(points, k=min(24, tree.n))
+    weight = 1.0 / np.maximum(distance, 0.1) ** 3
+    return np.asarray((weight * values[ids]).sum(axis=1) / weight.sum(axis=1))
+
+
+def _plain(
+    area: shapely.Geometry, domain: shapely.Geometry, vertices: np.ndarray, step: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """Plan positions and elevations of an apron that only continues the bank heights."""
+    edge, edge_z = _rim(area, vertices, 0.5 * step)
     x0, y0, x1, y1 = domain.bounds
     gx, gy = np.meshgrid(np.arange(x0, x1 + step, step), np.arange(y0, y1 + step, step))
     grid = np.column_stack([gx.ravel(), gy.ravel()])
@@ -56,22 +85,66 @@ def build(area: shapely.Geometry, vertices: np.ndarray, width: float, terrain: T
     free = shapely.difference(domain, shapely.buffer(area, 0.4 * step))
     grid = grid[shapely.contains_xy(free, grid[:, 0], grid[:, 1])]
     outer = np.unique(np.round(np.concatenate([grid, ring]), 4), axis=0)
+    outer_z = _spread(cKDTree(edge), edge_z, outer)
+    return np.concatenate([edge, outer]), np.concatenate([edge_z, outer_z])
 
-    tree = cKDTree(edge)
-    distance, ids = tree.query(outer, k=min(24, len(edge)))
-    weight = 1.0 / np.maximum(distance, 0.1) ** 3
-    outer_z = (weight * edge_z[ids]).sum(axis=1) / weight.sum(axis=1)
-    if terrain is not None:
-        outer_z = _follow(terrain, step, outer, outer_z, edge, edge_z, distance[:, 0], min(width / 4.0, 25.0))
 
-    xy = np.concatenate([edge, outer])
-    z = np.concatenate([edge_z, outer_z])
-    tri = Delaunay(xy - xy.mean(axis=0)).simplices
-    centres = xy[tri].mean(axis=1)
-    free = shapely.difference(shapely.buffer(domain, 1e-3), area)
+def _draped(
+    area: shapely.Geometry, domain: shapely.Geometry, vertices: np.ndarray, width: float, terrain: Terrain
+) -> tuple[np.ndarray, np.ndarray]:
+    """Plan positions and elevations of ground that follows the terrain, with points where it bends."""
+    x0, y0, x1, y1 = domain.bounds
+    spacing = max(terrain.resolution, float(np.sqrt((x1 - x0) * (y1 - y0) / TERRAIN_SAMPLES)), 1.0)
+    coarse = float(np.clip(width / 10.0, 10.0, 40.0))  # flat land still has a point this often
+    stride = 2 ** max(int(np.log2(coarse / spacing)), 0)
+    columns, rows = (np.ceil(np.array([x1 - x0, y1 - y0]) / (spacing * stride)).astype(int)) * stride + 1
+    gx, gy = np.meshgrid(x0 + spacing * np.arange(columns), y0 + spacing * np.arange(rows))
+    grid = np.column_stack([gx.ravel(), gy.ravel()])
+    edge, edge_z = _rim(area, vertices, spacing)
+    blend = min(width / 4.0, 25.0)
+    height = _follow(terrain, spacing, grid, edge, edge_z, blend)
+    ring = shapely.get_coordinates(shapely.segmentize(shapely.boundary(domain), coarse))
+    ring_z = _follow(terrain, spacing, ring, edge, edge_z, blend)
+
+    surplus = _surplus(height.reshape(rows, columns), stride).ravel()
+    free = shapely.difference(domain, shapely.buffer(area, 0.6 * spacing))
     shapely.prepare(free)
-    tri = tri[shapely.contains_xy(free, centres[:, 0], centres[:, 1])]
-    return Ground(np.column_stack([xy, z]), drop_upright(xy - xy.mean(axis=0), tri))
+    keep = np.flatnonzero(surplus > TOLERANCE)
+    keep = keep[shapely.contains_xy(free, grid[keep, 0], grid[keep, 1])]
+    budget = max(MAX_TERRAIN_POINTS - len(edge) - len(ring), 0)
+    if len(keep) > budget:  # rough ground: the points that matter most
+        keep = np.sort(keep[np.argsort(surplus[keep])[::-1][:budget]])
+    xy = np.concatenate([edge, ring, grid[keep]])
+    return xy, np.concatenate([edge_z, ring_z, height[keep]])
+
+
+def _surplus(z: np.ndarray, stride: int) -> np.ndarray:
+    """How far each grid value lies from a straight line between its neighbours, in the worst direction.
+
+    A value is compared over the widest spacing at which it is not yet part of the coarser grid; the values
+    of the coarsest grid get infinity. Looking in every direction keeps the points along a dyke, which the
+    triangles would otherwise cut across. Both sides of ``z`` must be a multiple of ``stride`` (a power of
+    two) plus one.
+    """
+    out = np.zeros_like(z)
+    out[::stride, ::stride] = np.inf
+    step = stride // 2
+    while step >= 1:
+        s = z[::step, ::step]
+        bend = np.zeros_like(s)
+        lines = (
+            ((slice(None), slice(1, -1)), (slice(None), slice(None, -2)), (slice(None), slice(2, None))),
+            ((slice(1, -1), slice(None)), (slice(None, -2), slice(None)), (slice(2, None), slice(None))),
+            ((slice(1, -1), slice(1, -1)), (slice(None, -2), slice(None, -2)), (slice(2, None), slice(2, None))),
+            ((slice(1, -1), slice(1, -1)), (slice(None, -2), slice(2, None)), (slice(2, None), slice(None, -2))),
+        )
+        for middle, one, other in lines:
+            bend[middle] = np.maximum(bend[middle], np.abs(s[middle] - 0.5 * (s[one] + s[other])))
+        new = np.ones(s.shape, dtype=bool)
+        new[::2, ::2] = False
+        out[::step, ::step][new] = bend[new]
+        step //= 2
+    return out
 
 
 def _bank_height(area: shapely.Geometry, vertices: np.ndarray, edge: np.ndarray) -> np.ndarray:
@@ -92,19 +165,25 @@ def _bank_height(area: shapely.Geometry, vertices: np.ndarray, edge: np.ndarray)
 
 def _follow(
     terrain: Terrain,
-    step: float,
+    spacing: float,
     points: np.ndarray,
-    plain: np.ndarray,
     edge: np.ndarray,
     edge_z: np.ndarray,
-    distance: np.ndarray,
     blend: float,
 ) -> np.ndarray:
-    """Terrain elevations, corrected near the channel so that the ground meets the surveyed bank."""
-    z = terrain.sample(points, step)
-    at_edge = terrain.sample(edge, step)
+    """Terrain elevations, eased into the surveyed bank within ``blend`` of it.
+
+    Places the terrain has no value for continue the bank heights instead.
+    """
+    z = terrain.sample(points, spacing)
+    tree = cKDTree(edge)
+    at_edge = terrain.sample(edge, spacing)
     offset = np.where(np.isfinite(at_edge), edge_z - at_edge, 0.0)
-    _, nearest = cKDTree(edge).query(points)
-    t = np.clip(distance / blend, 0.0, 1.0)
-    z = z + offset[nearest] * (1.0 - t * t * (3.0 - 2.0 * t))
-    return np.where(np.isfinite(z), z, plain)
+    distance, nearest = tree.query(points, distance_upper_bound=blend)
+    near = np.isfinite(distance)
+    t = distance[near] / blend
+    z[near] += offset[nearest[near]] * (1.0 - t * t * (3.0 - 2.0 * t))
+    missing = ~np.isfinite(z)
+    if missing.any():
+        z[missing] = _spread(tree, edge_z, points[missing])
+    return z

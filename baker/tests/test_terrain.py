@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
 import pytest
 import shapely
 from conftest import DATA, load
+from scipy.interpolate import LinearNDInterpolator
 from scipy.spatial import cKDTree
 
 from riverbake import package
@@ -25,10 +27,18 @@ def plane(x: np.ndarray, y: np.ndarray) -> np.ndarray:
     return 20.0 + 0.002 * x + 0.01 * y
 
 
-def write_raster(path: Path, west: float, north: float, width: int, height: int, hole: bool = False) -> Path:
+def write_raster(
+    path: Path,
+    west: float,
+    north: float,
+    width: int,
+    height: int,
+    hole: bool = False,
+    surface: Callable[[np.ndarray, np.ndarray], np.ndarray] = plane,
+) -> Path:
     x = west + CELL * (np.arange(width) + 0.5)
     y = north - CELL * (np.arange(height) + 0.5)
-    values = plane(*np.meshgrid(x, y)).astype("float32")
+    values = surface(*np.meshgrid(x, y)).astype("float32")
     if hole:
         values[:, : width // 2] = NODATA
     transform = rasterio.transform.from_origin(west, north, CELL, CELL)
@@ -55,10 +65,21 @@ def extent() -> tuple[float, float, float, float]:
     return (*(xy.min(axis=0) - 700.0), *(xy.max(axis=0) + 700.0))
 
 
-def raster_over(tmp_path: Path, extent: tuple[float, float, float, float], hole: bool = False) -> Path:
+def raster_over(
+    tmp_path: Path,
+    extent: tuple[float, float, float, float],
+    hole: bool = False,
+    surface: Callable[[np.ndarray, np.ndarray], np.ndarray] = plane,
+) -> Path:
     west, south, east, north = extent
     size = int((east - west) / CELL), int((north - south) / CELL)
-    return write_raster(tmp_path / "ground.tif", west, north, *size, hole=hole)
+    return write_raster(tmp_path / "ground.tif", west, north, *size, hole=hole, surface=surface)
+
+
+def channel_of(scene: package.Scene) -> shapely.Geometry:
+    """Plan area of the reaches and junction patches."""
+    patches = [shapely.polygons(m.xy[m.tri]) for name, m in scene.meshes.items() if name.startswith("junction")]
+    return shapely.union_all(np.concatenate([[footprint(scene.reaches)], *patches]))
 
 
 def test_raster_is_sampled_between_cells(tmp_path: Path, extent: tuple) -> None:
@@ -74,8 +95,7 @@ def test_ground_follows_the_terrain_and_meets_the_bank(tmp_path: Path, extent: t
     scene = package.build_scene(model, package.Options(terrain=raster_over(tmp_path, extent)))
     assert scene.ground is not None
     points = scene.ground.points
-    patches = [shapely.polygons(m.xy[m.tri]) for name, m in scene.meshes.items() if name.startswith("junction")]
-    channel = shapely.union_all(np.concatenate([[footprint(scene.reaches)], *patches]))
+    channel = channel_of(scene)
     distance = shapely.distance(shapely.points(points[:, :2]), channel)
     far = distance > 40.0
     np.testing.assert_allclose(points[far, 2], plane(points[far, 0], points[far, 1]), atol=0.01)
@@ -85,6 +105,32 @@ def test_ground_follows_the_terrain_and_meets_the_bank(tmp_path: Path, extent: t
     near = cKDTree(vertices[:, :2]).query_ball_point(points[rim, :2], 3.0)
     gap = [np.abs(vertices[found, 2] - z).min() for found, z in zip(near, points[rim, 2], strict=True) if found]
     assert len(gap) > 0.9 * len(rim) and max(gap) < 0.1
+
+
+def test_ground_is_thinned_where_flat_and_keeps_a_dyke(tmp_path: Path, extent: tuple) -> None:
+    model = read_plan(DATA / "u06_junction.p01.hdf")
+    crest = min(s.cut_line[:, 0].min() for s in model.sections) - 200.0
+
+    def dyke(x: np.ndarray, y: np.ndarray) -> np.ndarray:
+        return plane(x, y) + 3.0 * np.clip(1.0 - np.abs(x - crest) / 20.0, 0.0, 1.0)
+
+    path = raster_over(tmp_path, extent, surface=dyke)
+    scene = package.build_scene(model, package.Options(terrain=path))
+    assert scene.ground is not None
+    points = scene.ground.points
+    channel = channel_of(scene)
+    rng = np.random.default_rng(1)
+    low, high = points[:, :2].min(axis=0), points[:, :2].max(axis=0)
+    places = rng.uniform(low, high, (20_000, 2))
+    distance = shapely.distance(shapely.points(places), channel)
+    places = places[(distance > 40.0) & (distance < 400.0)]
+    ground = LinearNDInterpolator(points[:, :2], points[:, 2])(places)
+    error = np.abs(ground - Terrain(path).sample(places, CELL))
+    assert np.quantile(error, 0.99) < 0.1 and error.max() < 1.0
+    near_crest = np.abs(places[:, 0] - crest) < 20.0
+    assert near_crest.sum() > 100 and np.quantile(error[near_crest], 0.99) < 0.2
+    # Far fewer points than the raster has cells under the ground.
+    assert len(points) < 0.25 * shapely.area(shapely.buffer(channel, 500.0)) / CELL**2
 
 
 def test_missing_cells_fall_back_to_the_apron(tmp_path: Path, extent: tuple) -> None:
