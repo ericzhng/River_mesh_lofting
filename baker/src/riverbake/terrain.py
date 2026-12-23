@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 import numpy as np
@@ -15,10 +16,16 @@ def same_projection(ours: str, theirs: str) -> bool:
     from rasterio.crs import CRS
 
     a, b = CRS.from_wkt(ours), CRS.from_wkt(theirs)
-    if a == b:
+    if a == b or (a.to_epsg() is not None and a.to_epsg() == b.to_epsg()):
         return True
-    # HEC-RAS writes ESRI-style WKT, which can differ in names only.
-    return a.to_epsg() is not None and a.to_epsg() == b.to_epsg()
+    # HEC-RAS writes ESRI-style WKT, with other names, no EPSG code and other rounding: compare what they define.
+    first, second = a.to_dict(), b.to_dict()
+    if not first or first.keys() != second.keys():
+        return False
+    return all(
+        math.isclose(value, second[key], rel_tol=1e-8) if isinstance(value, int | float) else value == second[key]
+        for key, value in first.items()
+    )
 
 
 class Terrain:
