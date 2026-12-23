@@ -233,6 +233,18 @@ def test_flow_arrows_are_drawn_on_the_water(name: str, look: str, tmp_path: Path
 
 
 @needs_window
+def test_ray_traced_reflections_draw_without_errors(tmp_path: Path) -> None:
+    model, scene = load("u08_sluice_gate")  # with gates, which move
+    baked = package.write(copy.deepcopy(model), scene, tmp_path / "u08.river")
+    output = _run(str(baked), "--rays", "1", "--bench", "30", "--size", "640x360")
+    if "cannot trace rays" in output:
+        pytest.skip("this graphics card cannot trace rays")
+    bench = json.loads(output.split("BENCH ")[1].splitlines()[0])
+    assert bench["rays_ms"] > 0.0, output  # rays were traced
+    assert not [line for line in output.splitlines() if "ERROR" in line], output
+
+
+@needs_window
 def test_pictures_and_video_from_the_running_app(tmp_path: Path) -> None:
     model, scene = load("demo_confluence")
     baked = package.write(copy.deepcopy(model), scene, tmp_path / "demo.river")
