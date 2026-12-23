@@ -204,7 +204,7 @@ def bake(out: Path, truth: Path | None, wanted: set[str]) -> dict[str, Path]:
     return {name: job[2] for name, job in jobs.items()}
 
 
-def take(view: View, baked: Baked, out: Path, size: str, frames: int) -> dict[str, object]:
+def take(view: View, baked: Baked, out: Path, viewer_args: list[str]) -> dict[str, object]:
     """Run the viewer once for one view.
 
     Returns:
@@ -217,7 +217,7 @@ def take(view: View, baked: Baked, out: Path, size: str, frames: int) -> dict[st
     shot.unlink(missing_ok=True)
     time = baked.peak_time() if view.part is None else baked.time_at(view.part)
     command = [str(GODOT), "--path", str(VIEWER), "--", str(baked.path), "--time", f"{time:.1f}",
-               *view.args(baked), "--size", size, "--bench", str(frames), "--shot", str(shot)]  # fmt: skip
+               *view.args(baked), *viewer_args, "--shot", str(shot)]  # fmt: skip
     run = subprocess.run(command, capture_output=True, text=True, timeout=180, check=False)
     output = run.stdout + run.stderr
     bench = [line[6:] for line in run.stdout.splitlines() if line.startswith("BENCH ")]
@@ -234,6 +234,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("-o", "--output", type=Path, required=True)
     parser.add_argument("--truth", type=Path, help="HECRAS-1D2D checkout, read only, for the floodplain views")
     parser.add_argument("--size", default="1920x1080")
+    parser.add_argument("--quality", default="high", choices=["low", "medium", "high"])
     parser.add_argument("--frames", type=int, default=240, help="frames timed per view")
     parser.add_argument("--only", nargs="+", help="names of the views to take")
     args = parser.parse_args(argv)
@@ -249,7 +250,8 @@ def main(argv: list[str] | None = None) -> int:
     logger.info("%-14s %7s %7s %7s %7s %9s %9s %6s %10s", "view", "fps", "gpu ms", "cpu ms", "load s", "video MB",
                 "memory MB", "draws", "triangles")  # fmt: skip
     for view in views:
-        m = take(view, Baked(paths[view.package]), out, args.size, args.frames)
+        options = ["--size", args.size, "--quality", args.quality, "--bench", str(args.frames)]
+        m = take(view, Baked(paths[view.package]), out, options)
         report[view.name] = m
         keys = ("fps", "gpu_ms", "cpu_ms", "load_s", "video_mb", "memory_mb", "draw_calls", "primitives")
         logger.info("%-14s %7.0f %7.2f %7.2f %7.2f %9.0f %9.0f %6d %10d", view.name, *(m[key] for key in keys))
