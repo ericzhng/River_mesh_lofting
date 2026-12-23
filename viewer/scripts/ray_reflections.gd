@@ -3,9 +3,9 @@
 # Date: 2026-12-23
 class_name RayReflections
 extends CompositorEffect
-## Ray-traced reflections. After the picture is drawn, a ray is traced for each pixel of a half-size
-## image against the bed, ground and structures (shaders/rays.glsl); the water mirrors that image in the next
-## frame. Needs Vulkan and a card with ray tracing.
+## Ray-traced reflections. After the picture is drawn, a ray is traced for each of its pixels against the bed,
+## ground and structures (shaders/rays.glsl); the water mirrors that image in the next frame. Needs Vulkan and a
+## card with ray tracing.
 
 const GROUND := 0
 const BED := 1
@@ -167,7 +167,7 @@ func _render_callback(_type: int, data: RenderData) -> void:
 			return
 	var buffers := data.get_render_scene_buffers() as RenderSceneBuffersRD
 	var scene := data.get_render_scene_data()
-	var size := (buffers.get_internal_size() + Vector2i.ONE) / 2
+	var size := buffers.get_internal_size()
 	if size != _size:
 		_resize(size)
 
