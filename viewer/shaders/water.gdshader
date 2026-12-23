@@ -37,17 +37,34 @@ void vertex() {
 	v_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
 
+// Everything that moves repeats in a whole fraction of the hour at which flow_time wraps.
+const float PERIOD = 3.0; // [s] advection
+const float SWIRL = 30.0; // [s] drift of the fine ripples
+
 // Ripple height advected with the flow; two phases hide the reset.
 float ripples(vec2 p, vec2 velocity) {
-	float period = 3.0;
+	vec2 swirl = 1.2 * vec2(cos(flow_time * TAU / SWIRL), sin(flow_time * TAU / SWIRL));
 	float sum = 0.0;
 	for (int i = 0; i < 2; i++) {
-		float phase = fract(flow_time / period + 0.5 * float(i));
-		vec2 q = p - velocity * phase * period + vec2(float(i) * 17.3);
-		float h = value_noise(q * 0.9) + 0.5 * value_noise(q * 2.3 + vec2(flow_time * 0.25));
+		float phase = fract(flow_time / PERIOD + 0.5 * float(i));
+		vec2 q = p - velocity * phase * PERIOD + vec2(float(i) * 17.3);
+		float h = value_noise(q * 0.9) + 0.5 * value_noise(q * 2.3 + swirl);
 		sum += h * (1.0 - abs(2.0 * phase - 1.0));
 	}
 	return sum;
+}
+
+// Foam texture, advected the same way; the division keeps its contrast while the two phases cross-fade.
+float foam_pattern(vec2 p, vec2 velocity) {
+	float sum = 0.0;
+	float square = 0.0;
+	for (int i = 0; i < 2; i++) {
+		float phase = fract(flow_time / PERIOD + 0.5 * float(i));
+		float weight = 1.0 - abs(2.0 * phase - 1.0);
+		sum += (value_noise((p - velocity * phase * PERIOD) * 1.7 + vec2(float(i) * 31.1)) - 0.5) * weight;
+		square += weight * weight;
+	}
+	return 0.5 + sum / sqrt(square);
 }
 
 void fragment() {
@@ -71,7 +88,7 @@ void fragment() {
 		vec2 offset = slope * strength * 0.25 * clamp(v_depth, 0.0, 1.0);
 		vec3 behind = textureLod(screen, SCREEN_UV + offset, 0.0).rgb;
 		vec3 deep = vec3(0.008, 0.055, 0.065);
-		float foam = smoothstep(0.75, 1.3, v_froude) * smoothstep(0.55, 0.8, value_noise(v_world.xz * 1.7 - velocity * flow_time));
+		float foam = smoothstep(0.75, 1.3, v_froude) * smoothstep(0.55, 0.8, foam_pattern(v_world.xz, velocity));
 		ALBEDO = mix(deep * (1.0 - transmit), vec3(0.8), foam);
 		EMISSION = behind * transmit * (1.0 - foam);
 		ROUGHNESS = mix(0.06, 0.5, foam);
