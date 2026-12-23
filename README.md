@@ -78,7 +78,9 @@ Buttons along the top open a package and hold the view, colour, layer and settin
 | `;` `'` | Turn the sun; with Shift, lower and higher |
 | `R`, `O`, `H` | Reset view, open, key help |
 
-The viewer picks a quality level from the graphics card: low for integrated graphics (lower 3D resolution, no corner shading, water that mirrors the sky alone), high for cards with ray tracing, medium otherwise. At medium and high the water also mirrors the banks and structures that are in the picture; in low views ripples break the edge between those reflections and the sky into specks. The level, the water and the sun are remembered. In the colour modes the light has no effect on the water: it shows exactly the colours of the legend.
+The viewer picks a quality level from the graphics card: low for integrated graphics (lower 3D resolution, no corner shading, water that mirrors the sky alone), high for cards with ray tracing, medium otherwise. At medium and high the water also mirrors the banks and structures that are in the picture; in low views ripples break the edge between those reflections and the sky into specks. The level, the water, the sun and the choice of ray tracing are remembered. In the colour modes the light has no effect on the water: it shows exactly the colours of the legend.
+
+"Ray-traced reflections" in the Settings menu (or `--rays 1`) traces the mirrored view against the bed, ground and structures themselves, so that the water also shows what is outside the picture or hidden in it. It needs a graphics card that can trace rays through Vulkan (NVIDIA RTX, AMD RX 6000 or newer, Intel Arc) and uses functions Godot still marks experimental; elsewhere the menu item is greyed out. It is off until chosen, costs under 0.5 ms a frame on an RTX 3080 at 2560 × 1440, and in most views the difference is small.
 
 Depth, velocity and water level are shown in up to ten bands with round edges, light to dark, in the units of the HEC-RAS project; level change runs from blue (lower) to red (higher). Depth, velocity and level colours can be told apart in grey print and by colour-blind people; level change needs colour. `--limit` fixes the top of the scale, so that two models can be compared.
 
@@ -178,6 +180,8 @@ The tests use trimmed HEC-RAS results in `baker/tests/data/`. Some run the viewe
 - Without `--terrain`, a channel only a cell or two wide looks coarser than HEC-RAS computes it.
 - A steady plan plays its profiles one at a time, without blending between them.
 - Lateral structures and storage-area connections are not drawn.
+- In the data views, water shallower than 3 cm fades into the ground, so a thin sheet on a floodplain shows between its band's colour and grey.
+- Ray-traced reflections have been run on one graphics card, an RTX 3080.
 - Tested with HEC-RAS 7.0.2 results.
 - At most 16,384 cross-sections and 16,384 time steps (longer runs are thinned; large 2D meshes are thinned sooner). A 2D area is limited to 2 million mesh vertices, about a million cells; speed and memory have been checked up to 100,000 cells.
 - If map coordinates do not agree with section widths or reach lengths, reaches are drawn straight from their lengths and the viewer says so.

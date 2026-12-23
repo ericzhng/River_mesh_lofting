@@ -124,6 +124,10 @@ JSON manifest plus float32, int32 and uint16 arrays; its format number is 3.
   frame however long it takes. Godot's movie maker was tried and records only the project's 1920×1080.
 - `tour.gd` flies between saved views; `video_file.gd` pipes frames to ffmpeg, or writes motion JPEG AVI
   itself.
+- `ray_reflections.gd` is a compositor effect: after the picture is drawn it traces, for every pixel, one
+  mirrored ray against bed, ground and structures and one from the hit towards the sun (`rays.glsl`). The
+  water mirrors that image in the next frame, its ripples bending it less in the shallows. The rays start
+  on the water because a second, unseen pass of the water writes its depth after everything see-through.
 
 ## Verification
 
@@ -153,20 +157,13 @@ before and after each step.
   100,000-cell model included.
 - [x] 5. Reading values: one colour table, maximum flood, long profile, arrows, date and time, toolbar.
 - [x] 6. Saved views, map view, pictures up to 8K with title and scale bar, videos.
-- [ ] 7. Ray tracing trial: ray-traced reflections, kept only if preferred and fast enough. Tried; the
-  decision is open.
+- [x] 7. Ray tracing trial on a branch; kept on 2026-12-23 and merged, off until chosen.
 
-The trial of step 7 is on the local branch `rt-trial`, not merged, with a setting and `--rays 1`.
-- A compositor effect traces, for a half-size image, one mirrored ray against bed, ground and structures
-  and one ray from the hit towards the sun; the water mirrors that image. Ray queries do not work in Godot
-  4.8, so it uses a ray tracing pipeline.
-- On the RTX 3080 at 2560×1440, High: under 0.6 ms a frame, 196 to 276 frames per second on the views
-  compared. Resizing, opening models one after another, switching it off and on and 4K and 8K pictures
-  raised no errors; the exported app runs it.
-- The pictures differ little. Far reflections under a bridge are smoother; elsewhere the two are hard to
-  tell apart, and the waterline along a bank is a little more ragged.
-- It needs Vulkan and a card with ray tracing, Godot marks these functions experimental, and the water
-  has to write its depth while it is on.
+What the trial found: ray queries do not work in Godot 4.8 (instances need a hit table, and the shader
+compiler rejects them), so a ray tracing pipeline is used. The pictures differ little from the
+screen-space reflections: far reflections under a bridge are smoother, elsewhere the two are hard to tell
+apart. Three faults appeared on merging and are fixed: a ragged waterline, arrows cut in half by the
+water's depth, and a stair-stepped far shore when traced at half resolution.
 
 ## Limits
 
@@ -187,12 +184,15 @@ Results and comparison:
 Testing:
 - Only HEC-RAS 7.0.2 results have been tried.
 - The GitHub workflow has not run yet, and nothing has been tried on Linux or macOS.
-- Multi-profile steady plans and plan comparison were tested on altered copies of real results.
+- Multi-profile steady plans were tested on altered copies of real results. Plan comparison was checked
+  on real pairs of plans of small models (up to 6,000 cells): changes match HEC-RAS within 0.01 mm.
 - Terrain and aerial photo have been tried on made-up ones and small validation rasters, not a
   surveyed terrain or a photo of a real river.
-- Water reflections show only what is in the picture: a bank outside it, or hidden behind something,
-  is mirrored as sky.
+- Without ray tracing, water reflections show only what is in the picture: a bank outside it, or hidden
+  behind something, is mirrored as sky.
 - In low views, ripples break the edge between a reflected bank or wall and the sky into specks.
+- In the data views, water shallower than 3 cm fades into the ground.
+- Ray tracing has run on one card only (RTX 3080).
 
 Pictures and videos:
 - Cross-section lines and cell outlines stay one pixel wide, thin in large pictures.
@@ -213,8 +213,9 @@ Ideas from the code review, not started:
 
 To check on real data:
 - [ ] Push and see the GitHub workflow pass.
-- [ ] A real steady plan with several profiles, and a real pair of plans to compare.
+- [x] A real pair of plans to compare.
+- [ ] A real steady plan with several profiles.
 - [ ] A large 2D or coupled model with surveyed terrain, including frame rate.
 
 Housekeeping:
-- [ ] Fix the older lines that fail `mypy --strict`.
+- [x] Fix the older lines that fail `mypy --strict`.
