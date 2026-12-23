@@ -81,6 +81,23 @@ def test_structure_on_an_unknown_reach_is_reported(tmp_path: Path) -> None:
     assert any("belongs to no drawn reach" in note for note in model.notes)
 
 
+def test_roughness_of_a_missing_overbank_is_left_out(tmp_path: Path) -> None:
+    path = Path(shutil.copy(DATA / "u07_weir.p01.hdf", tmp_path))
+    with h5py.File(path, "r+") as hdf:
+        start, count = hdf["Geometry/Cross Sections/Manning's n Info"][0][:2]
+        values = hdf["Geometry/Cross Sections/Manning's n Values"]
+        values[start, 1] = np.nan
+    model = read_plan(path)
+    section = model.sections[0]
+    assert len(section.manning_n) == count - 1
+    assert np.isfinite(section.roughness(section.station)).all()
+    with h5py.File(path, "r+") as hdf:
+        values = hdf["Geometry/Cross Sections/Manning's n Values"]
+        values[start : start + count, 1] = np.nan
+    with pytest.raises(ValueError, match="has no Manning's n"):
+        read_plan(path)
+
+
 def test_unreadable_river_station_keeps_the_geometry_order(tmp_path: Path) -> None:
     path = altered(tmp_path, "u07_weir", "Geometry/Cross Sections/Attributes", "RS", 3, "gauge")
     results = "Results/Unsteady/Output/Output Blocks/Base Output/Unsteady Time Series"
