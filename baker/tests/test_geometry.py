@@ -5,13 +5,14 @@ from __future__ import annotations
 import numpy as np
 import pytest
 import shapely
-from conftest import CASES, load
+from conftest import CASES, DATA, load
 from scipy.spatial import cKDTree
 
-from riverbake import junction, package
+from riverbake import junction, loft, package
+from riverbake.hecras import read_plan
 from riverbake.junction import footprint
-from riverbake.loft import folded
-from riverbake.model import Model
+from riverbake.loft import MAX_COLUMNS, column_counts, folded
+from riverbake.model import Model, Section
 
 Case = tuple[Model, package.Scene]
 
@@ -157,3 +158,56 @@ def test_ground_takes_the_look_of_the_bank_next_to_it() -> None:
     values = np.concatenate([s.manning_n for s in model.sections])
     near = weight > 0.0
     assert values.min() - 1e-9 <= n[near].min() and n[near].max() <= values.max() + 1e-9
+
+
+def flat_section(station: np.ndarray) -> Section:
+    """A level section with a 20 m channel in its middle."""
+    middle = 0.5 * (station[0] + station[-1])
+    return Section(
+        "river",
+        "reach",
+        "1",
+        station,
+        np.zeros_like(station),
+        np.array([station[0]]),
+        np.array([0.03]),
+        middle - 10.0,
+        middle + 10.0,
+        100.0,
+        np.array([[0.0, 0.0], [station[-1], 0.0]]),
+    )
+
+
+def test_column_spacing_widens_until_wide_floodplains_fit() -> None:
+    sections = [flat_section(np.linspace(0.0, 4000.0, 9))]
+    with pytest.raises(ValueError, match="raise --dn"):
+        column_counts(sections, 0.5)
+    counts, dn = column_counts(sections, 0.5, coarsen=True)
+    assert MAX_COLUMNS / 2 < sum(counts) <= MAX_COLUMNS
+    assert dn > 0.5
+
+
+def test_every_surveyed_point_gets_a_column_however_many_there_are() -> None:
+    sections = [flat_section(np.linspace(0.0, 600.0, 601))]
+    counts, _ = column_counts(sections, 5.0, coarsen=True)
+    assert 600 <= sum(counts) <= 600 + MAX_COLUMNS // 4
+
+
+def test_bake_widens_the_spacings_until_the_river_fits(monkeypatch: pytest.MonkeyPatch) -> None:
+    _, scene = load("u06_junction")
+    limit = sum(s.z.size for s in scene.reaches) // 3
+    monkeypatch.setattr(package, "MAX_VERTICES", limit)
+    coarse = package.build_scene(read_plan(DATA / "u06_junction.p01.hdf"), package.Options())
+    assert limit / 2 < sum(s.z.size for s in coarse.reaches) <= limit
+    assert coarse.ds > scene.ds and coarse.dn > scene.dn
+    with pytest.raises(ValueError, match="use a larger --ds"):
+        package.build_scene(read_plan(DATA / "u06_junction.p01.hdf"), package.Options(ds=scene.ds, dn=scene.dn))
+
+
+def test_bake_widens_only_a_spacing_it_chose(monkeypatch: pytest.MonkeyPatch) -> None:
+    model, scene = load("u06_junction")
+    monkeypatch.setattr(loft, "MAX_COLUMNS", sum(scene.counts) - 4)
+    narrow = read_plan(DATA / "u06_junction.p01.hdf")
+    assert package.build_scene(narrow, package.Options()).dn > scene.dn
+    with pytest.raises(ValueError, match="raise --dn"):
+        package.build_scene(read_plan(DATA / "u06_junction.p01.hdf"), package.Options(dn=scene.dn))
