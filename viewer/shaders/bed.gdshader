@@ -4,6 +4,7 @@ render_mode cull_disabled;
 #include "res://shaders/noise.gdshaderinc"
 
 uniform float estimate_tint = 0.0; // marks junction patches, which have no survey data
+uniform bool map_mode = false; // plain grey under data colours
 
 varying vec3 v_local;
 varying vec3 v_normal;
@@ -25,6 +26,6 @@ void fragment() {
 	vec3 rock = mix(vec3(0.24, 0.19, 0.13), vec3(0.46, 0.38, 0.27), grain);
 	vec3 color = mix(gravel, grass, smoothstep(0.038, 0.055, v_n));
 	color = mix(color, rock, steep);
-	ALBEDO = mix(color, vec3(0.75, 0.35, 0.05), estimate_tint * 0.45);
+	ALBEDO = mix(map_mode ? vec3(0.28) : color, vec3(0.75, 0.35, 0.05), estimate_tint * 0.45);
 	ROUGHNESS = 0.95;
 }

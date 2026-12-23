@@ -3,6 +3,8 @@ render_mode cull_disabled;
 
 #include "res://shaders/noise.gdshaderinc"
 
+uniform bool map_mode = false; // plain grey under data colours
+
 varying vec3 v_local;
 varying vec3 v_normal;
 
@@ -18,6 +20,7 @@ void fragment() {
 	vec3 meadow = mix(vec3(0.24, 0.27, 0.11), vec3(0.42, 0.37, 0.20), grain);
 	vec3 rock = mix(vec3(0.24, 0.19, 0.13), vec3(0.45, 0.39, 0.29), grain);
 	vec3 color = mix(grass, meadow, smoothstep(0.45, 0.7, patches));
-	ALBEDO = mix(color, rock, smoothstep(0.12, 0.35, 1.0 - abs(v_normal.y))); // bare slopes
+	color = mix(color, rock, smoothstep(0.12, 0.35, 1.0 - abs(v_normal.y))); // bare slopes
+	ALBEDO = map_mode ? vec3(0.28) : color;
 	ROUGHNESS = 1.0;
 }

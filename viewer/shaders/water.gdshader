@@ -145,11 +145,11 @@ void fragment() {
 		if (color_mode == 4) {
 			color = v_change.y > 0.999 ? change_ramp(v_change.x / max_change) : vec3(0.2);
 		}
-		color *= 0.92 + 0.08 * (h - 0.75);
+		// Opaque and unshaded, so that the screen shows the very colour of the legend.
 		ALBEDO = vec3(0.0);
 		EMISSION = color;
 		ROUGHNESS = 1.0;
 		SPECULAR = 0.0;
-		ALPHA = 0.93 * smoothstep(0.0, 0.03, v_depth);
+		ALPHA = smoothstep(0.0, 0.03, v_depth);
 	}
 }

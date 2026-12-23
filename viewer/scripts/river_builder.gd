@@ -15,6 +15,7 @@ var ground_node: MeshInstance3D
 var bodies := Node3D.new()  # unscaled collision shapes for walking
 
 var _patch_materials: Array[ShaderMaterial] = []
+var _land_materials: Array[ShaderMaterial] = []  # bed and ground
 var _gates: Array[Dictionary] = []  # moving leaves: node, sign, opening series
 
 
@@ -47,6 +48,7 @@ func build(river: RiverPackage) -> void:
 		material.shader = bed_shader
 		if river.mesh_kinds[mesh_name] == "junction":
 			_patch_materials.append(material)
+		_land_materials.append(material)
 		_instance(mesh, material)
 		var water := _instance(mesh, area_material if river.mesh_kinds[mesh_name] == "area" else water_material)
 		water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -55,6 +57,7 @@ func build(river: RiverPackage) -> void:
 	if river.ground != null:
 		var material := ShaderMaterial.new()
 		material.shader = preload("res://shaders/ground.gdshader")
+		_land_materials.append(material)
 		ground_node = _instance(river.ground, material)
 		_add_body(river.ground)
 	_build_structures()
@@ -83,6 +86,8 @@ func update(playback: Playback, delta: float) -> void:
 func set_color_mode(mode: int) -> void:
 	water_material.set_shader_parameter("color_mode", mode)
 	area_material.set_shader_parameter("color_mode", mode)
+	for material in _land_materials:
+		material.set_shader_parameter("map_mode", mode > 0)
 
 
 func set_overlay(shown: bool) -> void:
