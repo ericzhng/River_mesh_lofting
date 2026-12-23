@@ -355,7 +355,7 @@ def results_arrays(model: Model, scene: Scene, z0: float) -> tuple[np.ndarray, n
     res = model.results
     stride = _stride(model)
     if stride > 1:
-        model.notes.append(f"Only every {stride}th output time is kept.")
+        model.notes.append(f"Output times are thinned: only one in {stride} is kept.")
     centre = np.array([p.centre_station for p in scene.placement.placed])
 
     if not model.sections:
