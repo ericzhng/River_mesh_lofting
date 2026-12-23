@@ -5,7 +5,7 @@ extends SceneTree
 ## The toolbar's menus and the controls around them: godot --headless --script res://tests/toolbar_test.gd -- file
 ## The package is the demo confluence.
 
-const CHECKS := 15  # a script error skips checks without failing, so count them
+const CHECKS := 16  # a script error skips checks without failing, so count them
 
 var _main: Node
 var _failures := 0
@@ -65,6 +65,8 @@ func _run() -> void:
 	again.load_settings()
 	_check(again.rays, "and the choice of it is kept")
 	again.free()
+	_main.scenery.fit(AABB(Vector3.ZERO, Vector3(27000, 500, 17000)))
+	_check(_main.scenery._environment.fog_density * 32000.0 < 0.11, "haze thins as a model grows")
 	var narrow := UiTheme.scale_for(Vector2(1280, 720), 144)
 	_check(narrow == 1.0 and UiTheme.scale_for(Vector2(2560, 1440), 96) > 1.3
 			and UiTheme.scale_for(Vector2(1920, 1080), 144) == 1.5, "controls grow with the screen, and still fit")
