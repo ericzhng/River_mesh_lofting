@@ -5,6 +5,8 @@ extends Node3D
 ## [--size WxH] [--quality low|medium|high] [--sun heading,height] [--hud 0]
 
 const WARM_UP := 60  # frames drawn before a timing starts
+const REST_AFTER := 30  # frames without a change before drawing stops
+const REST_FPS := 30  # how often input is looked for while nothing is drawn
 
 var package: RiverPackage
 var playback := Playback.new()
@@ -22,6 +24,8 @@ var _load_seconds := 0.0
 var _reading: RiverPackage  # a package being read in the background
 var _reader: Thread
 var _read_since := 0  # [us]
+var _still := 0  # frames since something changed
+var _seen := Transform3D()  # where the camera was in the last frame
 var _dialog := FileDialog.new()
 var _quit := ConfirmationDialog.new()
 
@@ -50,6 +54,7 @@ func _ready() -> void:
 	_quit.confirmed.connect(func() -> void: get_tree().quit())
 	add_child(_quit)
 	get_window().files_dropped.connect(func(files: PackedStringArray) -> void: open(files[0]))
+	get_viewport().size_changed.connect(_wake)
 	if _options.has("shot") or _options.has("bench"):
 		_set_window(_options.get("size", "1920x1080"))
 		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
@@ -144,6 +149,7 @@ func _show(loaded: RiverPackage) -> void:
 	_set_color_mode(_color_mode)  # the new water material starts realistic
 	_load_seconds = (Time.get_ticks_usec() - _read_since) / 1e6
 	_apply_options()
+	_wake()
 
 
 func _numbers(text: String) -> PackedFloat64Array:
@@ -235,6 +241,8 @@ func _process(delta: float) -> void:
 		_finish_reading()
 	if package == null:
 		return
+	if not (_options.has("shot") or _options.has("bench")) and _resting():
+		return
 	var step := 1.0 / 60.0 if _options.has("shot") else delta
 	playback.advance(step)
 	builder.update(playback, step)
@@ -244,6 +252,40 @@ func _process(delta: float) -> void:
 	if _options.has("at") and _frame == 30:
 		_report_pixels()
 	_scripted()
+
+
+## Something may have changed: draw again.
+func _wake() -> void:
+	_still = 0
+	if not RenderingServer.render_loop_enabled:
+		RenderingServer.render_loop_enabled = true
+		Engine.max_fps = 0
+
+
+## Whether the picture cannot change. Nothing is drawn then, which spares a laptop's battery and fan; the
+## window keeps the last frame.
+func _resting() -> bool:
+	var view := rig.camera.global_transform
+	if playback.playing or _reading != null or view != _seen:
+		_seen = view
+		_wake()
+		return false
+	_still += 1
+	if _still == REST_AFTER:
+		# Stop the render loop itself: tracers on screen would otherwise ask for one frame after another.
+		RenderingServer.render_loop_enabled = false
+		Engine.max_fps = REST_FPS
+	return _still >= REST_AFTER
+
+
+func _input(_event: InputEvent) -> void:
+	_wake()
+
+
+func _notification(what: int) -> void:
+	if what in [NOTIFICATION_APPLICATION_FOCUS_IN, NOTIFICATION_WM_WINDOW_FOCUS_IN,
+			NOTIFICATION_WM_WINDOW_FOCUS_OUT, NOTIFICATION_WM_MOUSE_EXIT]:
+		_wake()
 
 
 ## The timing and then the picture asked for on the command line; quits when both are done.

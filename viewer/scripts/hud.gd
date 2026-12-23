@@ -147,8 +147,8 @@ func update(rig: CameraRig, color_mode: int) -> void:
 		speed_text = "%s profiles per second" % _playback.speed
 	var lines := [
 		"%s   ·   %s" % [_package.manifest["name"], CameraRig.NAMES[rig.mode]],
-		"%s   ripples and tracers ×%.2f   %d fps   %s quality" % [
-				speed_text, _playback.flow_speed, Engine.get_frames_per_second(), quality],
+		"%s   ripples and tracers ×%.2f   %s%s quality" % [speed_text, _playback.flow_speed,
+				"%d fps   " % Engine.get_frames_per_second() if _playback.playing else "", quality],
 	]
 	if rig.exaggeration != 1.0:
 		lines.append("VERTICAL EXAGGERATION ×%.1f" % rig.exaggeration)

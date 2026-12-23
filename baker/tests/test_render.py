@@ -68,6 +68,15 @@ def _coloured(pixels: np.ndarray) -> np.ndarray:
 
 
 @needs_window
+def test_nothing_is_drawn_while_paused_and_still(tmp_path: Path) -> None:
+    model, scene = load("u08_sluice_gate")
+    baked = package.write(copy.deepcopy(model), scene, tmp_path / "u08.river")
+    command = [str(GODOT), "--path", str(VIEWER), "--script", "res://tests/rest_test.gd", "--", str(baked)]
+    run = subprocess.run(command, capture_output=True, text=True, timeout=120, check=False)
+    assert run.returncode == 0 and "REST ok" in run.stdout, run.stdout + run.stderr
+
+
+@needs_window
 def test_depth_colours_on_screen_are_those_of_the_legend(tmp_path: Path) -> None:
     model, scene = load("u06_junction")
     baked = package.write(copy.deepcopy(model), scene, tmp_path / "u06.river")

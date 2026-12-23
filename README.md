@@ -46,7 +46,7 @@ Compute an unsteady or steady plan in HEC-RAS, then:
 
 ## View it
 
-Run `RiverViewer.exe` (see [Build the app](#build-the-app)) and open a `.river` file with the file dialog, by dropping it on the window, or by dropping it on the `.exe`. A package is read in the background, with a progress bar. From source:
+Run `RiverViewer.exe` (see [Build the app](#build-the-app)) and open a `.river` file with the file dialog, by dropping it on the window, or by dropping it on the `.exe`. A package is read in the background, with a progress bar. While playback is paused and nothing moves, nothing is drawn, which spares a laptop's battery. From source:
 
 ```powershell
 godot --path viewer -- path\to\model.river

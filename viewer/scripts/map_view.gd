@@ -9,6 +9,7 @@ var _lines: Array[PackedVector2Array] = []
 var _areas: Array[PackedVector2Array] = []
 var _origin := Vector2.ZERO
 var _scale := 1.0
+var _shown := Vector3(INF, INF, INF)  # camera x, z and heading in the picture as drawn
 
 
 func setup(package: RiverPackage, camera_rig: CameraRig) -> void:
@@ -37,6 +38,7 @@ func setup(package: RiverPackage, camera_rig: CameraRig) -> void:
 	var span := (high - low).max(Vector2.ONE)
 	_scale = minf((size.x - 20.0) / span.x, (size.y - 20.0) / span.y)
 	_origin = (low + high) / 2.0
+	queue_redraw()
 
 
 func _to_map(point: Vector2) -> Vector2:
@@ -62,8 +64,15 @@ func _draw() -> void:
 				at + ahead.rotated(-2.5) * 7.0]), Color(1.0, 0.85, 0.2))
 
 
+## Redraw only when the camera has moved: a redraw makes Godot draw a frame even while the viewer rests.
 func _process(_delta: float) -> void:
-	queue_redraw()
+	if rig == null:
+		return
+	var at := rig.plan_position()
+	var now := Vector3(at.x, at.y, rig.yaw)
+	if now != _shown:
+		_shown = now
+		queue_redraw()
 
 
 func _gui_input(event: InputEvent) -> void:
