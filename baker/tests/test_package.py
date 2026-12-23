@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import subprocess
@@ -65,6 +66,15 @@ def test_viewer_mouse_controls(baked: Path) -> None:
     command = [str(GODOT), "--headless", "--path", str(VIEWER), "--script", "res://tests/mouse_test.gd"]
     run = subprocess.run([*command, "--", str(baked)], capture_output=True, text=True, timeout=90, check=False)
     assert run.returncode == 0 and "MOUSE ok" in run.stdout, run.stdout + run.stderr
+
+
+@pytest.mark.skipif(not GODOT.is_file(), reason="Godot not installed")
+def test_viewer_colour_scales_have_round_edges_in_the_model_units(tmp_path: Path) -> None:
+    model, scene = load("ex1_us")
+    us = package.write(copy.deepcopy(model), scene, tmp_path / "us.river")
+    command = [str(GODOT), "--headless", "--path", str(VIEWER), "--script", "res://tests/scale_test.gd"]
+    run = subprocess.run([*command, "--", str(us)], capture_output=True, text=True, timeout=90, check=False)
+    assert run.returncode == 0 and "SCALE ok" in run.stdout, run.stdout + run.stderr
 
 
 @pytest.mark.skipif(not GODOT.is_file(), reason="Godot not installed")

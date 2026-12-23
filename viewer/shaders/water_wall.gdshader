@@ -11,11 +11,6 @@ render_mode blend_mix, depth_draw_opaque, cull_disabled, unshaded;
 
 uniform int color_mode = 0; // as for the water surface
 uniform sampler2D results_c : filter_nearest, repeat_disable; // change, valid, other stage
-uniform float max_change = 1.0;
-uniform float max_depth = 3.0;
-uniform float max_velocity = 2.0;
-uniform float stage_low = 0.0;
-uniform float stage_high = 1.0;
 uniform vec3 face_top : source_color = vec3(0.09, 0.27, 0.31);
 uniform vec3 face_bottom : source_color = vec3(0.012, 0.075, 0.095);
 
@@ -56,16 +51,15 @@ void fragment() {
 		ALBEDO = mix(color, vec3(0.5, 0.65, 0.7), line);
 		ALPHA = mix(0.72, 0.92, 1.0 - exp(-under * 0.6));
 	} else {
-		float value = depth / max_depth;
+		float value = depth;
 		if (color_mode == 2) {
-			value = abs(v_phi) * pow(depth, 2.0 / 3.0) / max(v_n, 0.005) / max_velocity;
+			value = abs(v_phi) * pow(depth, 2.0 / 3.0) / max(v_n, 0.005);
 		} else if (color_mode == 3) {
-			value = (v_stage - stage_low) / max(stage_high - stage_low, 0.01);
+			value = v_stage;
+		} else if (color_mode == 4) {
+			value = v_change.x;
 		}
-		vec3 color = ramp(value);
-		if (color_mode == 4) {
-			color = v_change.y > 0.999 ? change_ramp(v_change.x / max_change) : vec3(0.2);
-		}
+		vec3 color = color_mode == 4 && v_change.y <= 0.999 ? vec3(0.2) : ramp(value);
 		ALBEDO = color;
 	}
 }

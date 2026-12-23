@@ -3,7 +3,7 @@ extends Node3D
 ## [--cam x,y,z,heading,pitch] [--look x,z,distance,heading,pitch] [--color 0..4] [--probe n]
 ## [--cell n] [--overlay] [--exaggeration k] [--ground 0] [--tracers 0] [--frames n] [--bench n]
 ## [--size WxH] [--quality low|medium|high] [--sun heading,height] [--hud 0]
-## [--water clear|natural|silty|muddy]
+## [--water clear|natural|silty|muddy] [--limit top-of-colour-scale]
 
 const WARM_UP := 60  # frames drawn before a timing starts
 const REST_AFTER := 30  # frames without a change before drawing stops
@@ -17,6 +17,7 @@ var hud := Hud.new()
 var scenery := Scenery.new()
 
 var _color_mode := 0
+var _limits := {}  # colour mode -> fixed top of its scale, in display units
 var _options := {}
 var _frame := 0
 var _bench_start := 0
@@ -171,6 +172,8 @@ func _apply_options() -> void:
 	if _options.has("bench"):
 		playback.playing = true  # timed while running; _scripted() stops it again for the picture
 	if _options.has("color"):
+		if _options.has("limit"):
+			_limits[int(_options["color"])] = float(_options["limit"])
 		_set_color_mode(int(_options["color"]))
 	if _options.has("exaggeration"):
 		_set_exaggeration(float(_options["exaggeration"]))
@@ -245,6 +248,15 @@ func _set_color_mode(mode: int) -> void:
 	_color_mode = posmod(mode, modes)
 	builder.set_color_mode(_color_mode)
 	scenery.set_map(_color_mode > 0)
+	_apply_scale()
+
+
+func _apply_scale() -> void:
+	if _color_mode == 0:
+		return
+	var bands := ColorMap.of(package, _color_mode, float(_limits.get(_color_mode, 0.0)))
+	builder.set_scale_bands(bands)
+	hud.legend.show_scale(bands)
 
 
 func _set_exaggeration(value: float) -> void:

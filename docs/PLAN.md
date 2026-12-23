@@ -107,6 +107,7 @@ JSON manifest plus float32, int32 and uint16 arrays; its format number is 3.
   movement switch it on.
 - `scenery.gd`: sky, sun, haze, corner shading and three quality levels picked from the graphics card.
   The colour modes switch the tone curve and haze off, so the water shows the legend's colours.
+- `colormap.gd` chooses the bands of a data view; the shader and the legend both take them from it.
 
 ## Verification
 

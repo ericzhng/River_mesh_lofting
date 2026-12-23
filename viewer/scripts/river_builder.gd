@@ -28,12 +28,6 @@ func build(river: RiverPackage) -> void:
 	for material: ShaderMaterial in [water_material, area_material]:
 		material.shader = preload("res://shaders/water.gdshader")
 		material.render_priority = 1
-		for key in ["depth", "velocity"]:
-			material.set_shader_parameter("max_" + key, float(river.manifest["max"][key]))
-		for key in ["stage_low", "stage_high"]:
-			material.set_shader_parameter(key, float(river.manifest["max"][key]))
-		if not river.comparison.is_empty():
-			material.set_shader_parameter("max_change", float(river.comparison["max_change"]))
 	if river.n_sections > 0:
 		_set_results(water_material)
 		if not river.comparison.is_empty():
@@ -92,13 +86,8 @@ func _build_water_faces() -> void:
 	_face_material.shader = preload("res://shaders/water_wall.gdshader")
 	_face_material.render_priority = 1
 	_set_results(_face_material)
-	for key: String in ["depth", "velocity"]:
-		_face_material.set_shader_parameter("max_" + key, float(package.manifest["max"][key]))
-	for key: String in ["stage_low", "stage_high"]:
-		_face_material.set_shader_parameter(key, float(package.manifest["max"][key]))
 	if not package.comparison.is_empty():
 		_face_material.set_shader_parameter("results_c", package.texture_c)
-		_face_material.set_shader_parameter("max_change", float(package.comparison["max_change"]))
 	for mesh in package.water_faces:
 		var face := _instance(mesh, _face_material)
 		face.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -119,6 +108,12 @@ func update(playback: Playback, delta: float) -> void:
 		material.set_shader_parameter("frame", frame)
 		material.set_shader_parameter("step_seconds",
 				delta * playback.flow_speed if playback.playing else 0.0)
+
+
+## The colour bands of the data view in use.
+func set_scale_bands(bands: ColorMap) -> void:
+	for material: ShaderMaterial in [water_material, area_material, _face_material]:
+		bands.apply(material)
 
 
 ## How clear the water is: an index into WaterLook.NAMES.

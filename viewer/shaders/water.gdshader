@@ -9,17 +9,12 @@ render_mode blend_mix, depth_draw_opaque, cull_disabled;
 
 uniform int color_mode = 0; // 0 realistic, 1 depth, 2 velocity, 3 water surface, 4 change from a second plan
 uniform sampler2D results_c : filter_nearest, repeat_disable; // change, valid, other stage
-uniform float max_change = 1.0;
 uniform bool cells = false; // a 2D flow area: values come from cells, not cross-sections
 uniform sampler2D heights : filter_linear, repeat_disable; // ground under areas that lie on a terrain
 uniform vec4 heights_map; // its north-west corner x, z and its size in x, z
 uniform float heights_low;
 uniform float heights_span;
 uniform float flow_time;
-uniform float max_depth = 3.0;
-uniform float max_velocity = 2.0;
-uniform float stage_low = 0.0;
-uniform float stage_high = 1.0;
 uniform sampler2D screen : hint_screen_texture, filter_linear, repeat_disable;
 uniform sampler2D depth_map : hint_depth_texture, filter_nearest, repeat_disable;
 uniform sampler2D ripple_map : filter_linear_mipmap_anisotropic, repeat_enable; // slope x, y, foam
@@ -202,16 +197,16 @@ void fragment() {
 					INV_PROJECTION_MATRIX, reflect_steps);
 		}
 	} else {
-		float value = depth / max_depth;
+		float value = depth;
 		if (color_mode == 2) {
-			value = speed / max_velocity;
+			value = speed;
 		} else if (color_mode == 3) {
-			value = (v_stage - stage_low) / max(stage_high - stage_low, 0.01);
+			value = v_stage;
+		} else if (color_mode == 4) {
+			value = v_change.x;
 		}
-		vec3 color = ramp(value);
-		if (color_mode == 4) {
-			color = v_change.y > 0.999 ? change_ramp(v_change.x / max_change) : vec3(0.2);
-		}
+		// Grey where the second plan has no water to compare with.
+		vec3 color = color_mode == 4 && v_change.y <= 0.999 ? vec3(0.2) : ramp(value);
 		// Opaque and unshaded, so that the screen shows the very colour of the legend.
 		ALBEDO = vec3(0.0);
 		EMISSION = color;

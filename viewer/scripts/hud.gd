@@ -47,7 +47,7 @@ func _ready() -> void:
 	_anchor(help, Vector2(0, 1), Rect2(14, -162, 800, 108))
 	_anchor(map, Vector2(1, 0), Rect2(-314, 14, 300, 220))
 	_anchor(probe, Vector2(1, 1), Rect2(-474, -482, 460, 420))
-	_anchor(legend, Vector2(1, 0), Rect2(-314, 244, 300, 66))
+	_anchor(legend, Vector2(1, 0), Rect2(-460, 14, 138, 66))  # left of the map, clear of the panel below
 	map.picked.connect(func(x: float, z: float) -> void: map_picked.emit(x, z))
 	for control: Control in [map, probe, legend]:
 		root.add_child(control)
@@ -157,31 +157,6 @@ func update(rig: CameraRig, color_mode: int) -> void:
 	for note: String in _package.manifest["notes"]:
 		lines.append("note: " + note)
 	info.text = "\n".join(lines)
-	_update_legend(color_mode)
+	legend.visible = color_mode > 0
 	probe.time = _playback.time
 	probe.queue_redraw()
-
-
-func _update_legend(color_mode: int) -> void:
-	legend.visible = color_mode > 0
-	if color_mode == 0:
-		return
-	var limits: Dictionary = _package.manifest["max"]
-	var datum := float(_package.manifest["origin"][2])
-	legend.title = COLOR_MODES[color_mode]
-	legend.stops = Legend.CHANGE_STOPS if color_mode == 4 else Legend.STOPS
-	match color_mode:
-		1:
-			legend.low = units.length(0.0)
-			legend.high = units.length(limits["depth"])
-		2:
-			legend.low = units.speed(0.0)
-			legend.high = units.speed(limits["velocity"])
-		3:
-			legend.low = units.length(float(limits["stage_low"]) + datum)
-			legend.high = units.length(float(limits["stage_high"]) + datum)
-		4:
-			legend.title = "level change: %s − this" % _package.comparison["name"]
-			legend.low = units.length(-float(_package.comparison["max_change"]))
-			legend.high = "+" + units.length(float(_package.comparison["max_change"]))
-	legend.queue_redraw()

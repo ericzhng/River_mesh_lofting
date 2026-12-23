@@ -31,8 +31,6 @@ NO_DISPLAY = sys.platform.startswith("linux") and not (os.environ.get("DISPLAY")
 needs_window = pytest.mark.skipif(
     not GODOT.is_file() or bool(os.environ.get("CI")) or NO_DISPLAY, reason="needs Godot and a graphics card"
 )
-# The stops of viewer/scripts/legend.gd, as shown on screen.
-LEGEND = [(0.10, 0.13, 0.55), (0.05, 0.50, 0.80), (0.15, 0.75, 0.35), (0.97, 0.85, 0.10), (0.85, 0.12, 0.08)]
 
 
 def _run(*args: str) -> str:
@@ -66,7 +64,7 @@ def _picture(shot: Path) -> np.ndarray:
 
 def _coloured(pixels: np.ndarray) -> np.ndarray:
     """Which pixels carry a data colour, not the grey of the ground or the pale sky."""
-    return np.asarray(pixels.max(axis=-1) - pixels.min(axis=-1) > 80)
+    return np.asarray(pixels.max(axis=-1) - pixels.min(axis=-1) > 30)
 
 
 @needs_window
@@ -84,17 +82,20 @@ def test_depth_colours_on_screen_are_those_of_the_legend(tmp_path: Path) -> None
     baked = package.write(copy.deepcopy(model), scene, tmp_path / "u06.river")
     shot = tmp_path / "shot.png"
     middle = str(model.results.time_s[len(model.results.time_s) // 2])
-    output = _run(str(baked), "--shot", str(shot), "--frames", "20", "--size", "640x360", "--color", "1",
-                  "--time", middle, "--hud", "0", "--tracers", "0", "--look", "0,0,120,0,-89")  # fmt: skip
+    output = _run(str(baked), "--shot", str(shot), "--frames", "20", "--size", "1280x720", "--color", "1",
+                  "--time", middle, "--tracers", "0", "--look", "0,0,120,0,-89")  # fmt: skip
     assert shot.is_file(), output
-    pixels = _picture(shot).reshape(-1, 3)
-    water = pixels[_coloured(pixels)]
+    picture = _picture(shot)
+    # The legend's bar stands left of the map: read the colours of its bands from the picture itself.
+    bar = picture[60:240, 842]
+    bands = [c for c, n in zip(*np.unique(bar, axis=0, return_counts=True), strict=True) if n >= 15]
+    assert len([c for c in bands if _coloured(c)]) >= 4, bands
+    water = picture[250:540].reshape(-1, 3)
+    water = water[_coloured(water)]
     assert len(water) > 2000, f"only {len(water)} water pixels"
-    stops = np.array(LEGEND) * 255.0
-    ramp = np.concatenate([np.linspace(a, b, 200) for a, b in zip(stops[:-1], stops[1:], strict=True)])
-    away = np.sqrt(((water[:, None, :] - ramp[None]) ** 2).sum(axis=2)).min(axis=1)
-    # Pixels along the shore are blended with the ground; all others sit on the colour bar.
-    assert np.percentile(away, 95) <= 3.0, np.percentile(away, [50, 90, 95, 99])
+    away = np.sqrt(((water[:, None, :] - np.array(bands)[None]) ** 2).sum(axis=2))
+    # Pixels along the shore are blended with the ground; all others have the colour of a band.
+    assert np.percentile(away.min(axis=1), 95) <= 3.0, np.percentile(away.min(axis=1), [50, 90, 95, 99])
 
 
 @needs_window
