@@ -8,12 +8,13 @@ import subprocess
 import zipfile
 from pathlib import Path
 
+import h5py
 import numpy as np
 import pytest
 from conftest import load
 from test_package import GODOT, VIEWER
 
-from riverbake import package, structures
+from riverbake import hecras, package, structures
 from riverbake.model import Model
 from riverbake.package import Scene
 
@@ -105,6 +106,33 @@ def test_gate_leaf_fills_its_opening_and_follows_the_computed_opening(tmp_path: 
         assert archive.getinfo(f"{entry['mesh']}/position.bin").file_size % 36 == 0
         assert archive.getinfo(f"{entry['gates'][0]['mesh']}/position.bin").file_size > 0
     np.testing.assert_allclose(entry["gates"][0]["opening"], gate.opening, atol=1e-4)
+
+
+@pytest.mark.parametrize("name", ["u07_weir", "u12_bridge"])
+def test_a_profile_that_runs_past_the_section_is_cut_at_its_end(name: str) -> None:
+    model, scene = load(name)
+    [structure] = model.structures
+    section = model.sections[structure.after_section]
+    endless = copy.copy(structure)
+    endless.station = np.r_[structure.station[:-1], 137160.0]
+    model = copy.copy(model)
+    model.structures = [endless]
+    _, across = along(model, scene, solids(model, scene).triangles)
+    centre = scene.placement.placed[structure.after_section].centre_station
+    assert np.abs(across).max() <= np.abs(section.station[[0, -1]] - centre).max() + 1.0
+
+
+def test_openings_and_barrels_of_a_later_structure_are_found(tmp_path: Path) -> None:
+    """HEC-RAS numbers gate and culvert groups across all structures, not within each one."""
+    with h5py.File(tmp_path / "two.hdf", "w") as hdf:
+        group = hdf.create_group("Geometry/Structures")
+        gate = [("Structure ID", "i4"), ("Name", "S16"), ("Width", "f4"), ("Height", "f4"), ("Invert", "f4")]
+        gates = [(0, "Gate #1", 8, 3, 1, 0), (1, "Gate #1", 9, 3, 1, 0)]
+        group["Gate Groups/Attributes"] = np.array(gates, dtype=[*gate, ("Method", "i4")])
+        opening = [("Structure ID", "i4"), ("Gate Group ID", "i4"), ("Station", "f4")]
+        group["Gate Groups/Openings/Attributes"] = np.array([(0, 0, 10), (1, 1, 20), (1, 1, 30)], dtype=opening)
+        found = hecras._gates(hdf, 1, "River Reach 1", 1.0)
+    assert [(g.width, g.stations) for g in found] == [(9.0, [20.0, 30.0])]
 
 
 @pytest.mark.parametrize("name", ["u07_weir", "u08_sluice_gate", "u11_culvert"])
