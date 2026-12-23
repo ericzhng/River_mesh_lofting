@@ -57,7 +57,7 @@ func _draw_cell() -> void:
 	_text(Vector2(12, 42), "water surface %s    lowest ground %s" % [
 			_units.length(now["stage"]) if now["depth"] > 0.001 else "dry", _units.length(now["ground"])])
 	var moving: String = " toward %.0f°" % now["heading"] if now["velocity"] > 0.005 else ""
-	_text(Vector2(12, 60), "depth %s    velocity %s%s" % [
+	_text(Vector2(12, 60), "maximum depth %s    velocity %s%s" % [
 			_units.length(now["depth"]), _units.speed(now["velocity"]), moving])
 	if now.has("change"):
 		var sign_ := "+" if now["change"] >= 0.0 else ""
@@ -82,7 +82,7 @@ func _draw() -> void:
 	var mark := "  (interpolated by HEC-RAS)" if info["interpolated"] else ""
 	_text(Vector2(12, 22), "%s · %s · RS %s%s" % [info["river"], info["reach"], info["rs"], mark],
 			Color(1.0, 0.85, 0.2), 15)
-	_text(Vector2(12, 42), "water surface %s    depth %s    top width %s" % [
+	_text(Vector2(12, 42), "level %s    maximum depth %s    top width %s" % [
 			_units.length(now["stage"]), _units.length(now["depth"]), _units.length(now["width"])])
 	_text(Vector2(12, 60), "flow %s    mean velocity %s    Froude %.2f" % [
 			_units.flow(now["flow"]), _units.speed(now["velocity"]), now["froude"]])

@@ -141,7 +141,9 @@ func update(rig: CameraRig, color_mode: int) -> void:
 	_slider.set_value_no_signal(_playback.time)
 	var speed_text := "hydrograph ×%.0f" % _playback.speed
 	if _package.profiles.is_empty():
-		_clock.text = "start %s  +%.2f h" % [_package.manifest["start"], _playback.time / 3600.0]
+		var since := _playback.time - _playback.start
+		var date := Units.date_time(_package.manifest["start"], since)
+		_clock.text = "%s   +%.2f h" % [date, since / 3600.0] if date else "+%.2f h" % (since / 3600.0)
 	else:
 		var shown := int(_package.frame_of(_playback.time))
 		_clock.text = "profile %s  (%d of %d)" % [_package.profiles[shown], shown + 1, _package.n_times]

@@ -2,9 +2,10 @@
 # Copyright: (c) 2026 Hui Zhang. All rights reserved.
 # Date: 2026-12-23
 extends SceneTree
-## Colour scales of the data views: godot --headless --script res://tests/scale_test.gd -- us-model.river
+## What the viewer writes to read values by, colour scales and the clock:
+## godot --headless --script res://tests/reading_test.gd -- us-model.river
 
-const CHECKS := 12  # a script error skips checks without failing, so count them
+const CHECKS := 15  # a script error skips checks without failing, so count them
 
 var _failures := 0
 var _checks := 0
@@ -37,6 +38,10 @@ func _run() -> void:
 			and is_equal_approx(change.edges[middle], -change.edges[middle + 1]) and change.edges[-1] >= 0.8,
 			"a change scale is even about no change: %s" % change.edges)
 
+	_check(Units.date_time("01JUN2026 00:00:00", 14400.0) == "01 Jun 2026  04:00", "the clock shows the date")
+	_check(Units.date_time("31DEC2026 24:00:00", 3660.0) == "01 Jan 2027  01:01", "and crosses years")
+	_check(Units.date_time("", 60.0) == "", "a model without a start has no date")
+
 	var package := RiverPackage.new()
 	package.read(OS.get_cmdline_user_args()[0])
 	_check(package.error.is_empty(), "the package opens")
@@ -53,7 +58,7 @@ func _run() -> void:
 	var edges: PackedFloat32Array = material.get_shader_parameter("band_edge")
 	_check(absf(edges[0] - (stage.edges[0] * ColorMap.FOOT - datum)) < 1e-3, "the shader gets them in metres")
 
-	print("SCALE %s: %d checks, %d failures" % ["ok" if _failures == 0 and _checks == CHECKS else "FAILED",
+	print("READING %s: %d checks, %d failures" % ["ok" if _failures == 0 and _checks == CHECKS else "FAILED",
 			_checks, _failures])
 	quit(0 if _failures == 0 and _checks == CHECKS else 1)
 

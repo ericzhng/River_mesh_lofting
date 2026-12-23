@@ -166,8 +166,8 @@ Testing:
 ## Next
 
 Open gaps against the first plan:
-- [ ] Show date and time on the clock; it shows hours since the start.
-- [ ] Label the section panel's "depth" as maximum depth.
+- [x] Show date and time on the clock.
+- [x] Label the section panel's "depth" as maximum depth.
 
 Ideas from the code review, not started:
 - [ ] Long profile panel along a reach.

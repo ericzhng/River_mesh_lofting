@@ -69,12 +69,12 @@ def test_viewer_mouse_controls(baked: Path) -> None:
 
 
 @pytest.mark.skipif(not GODOT.is_file(), reason="Godot not installed")
-def test_viewer_colour_scales_have_round_edges_in_the_model_units(tmp_path: Path) -> None:
+def test_viewer_reading_aids_are_in_the_model_units(tmp_path: Path) -> None:
     model, scene = load("ex1_us")
     us = package.write(copy.deepcopy(model), scene, tmp_path / "us.river")
-    command = [str(GODOT), "--headless", "--path", str(VIEWER), "--script", "res://tests/scale_test.gd"]
+    command = [str(GODOT), "--headless", "--path", str(VIEWER), "--script", "res://tests/reading_test.gd"]
     run = subprocess.run([*command, "--", str(us)], capture_output=True, text=True, timeout=90, check=False)
-    assert run.returncode == 0 and "SCALE ok" in run.stdout, run.stdout + run.stderr
+    assert run.returncode == 0 and "READING ok" in run.stdout, run.stdout + run.stderr
 
 
 @pytest.mark.skipif(not GODOT.is_file(), reason="Godot not installed")
