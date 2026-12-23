@@ -7,6 +7,7 @@ import json
 import warnings
 import zipfile
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -45,7 +46,7 @@ def around(points: np.ndarray, margin: float) -> tuple[float, float, float, floa
     return (*(points.min(axis=0) - margin), *(points.max(axis=0) + margin))
 
 
-def stored(baked: Path) -> tuple[dict, np.ndarray, bytes]:
+def stored(baked: Path) -> tuple[dict[str, Any], np.ndarray, bytes]:
     """The manifest entry of the photo, its mask and its pixels."""
     with zipfile.ZipFile(baked) as archive:
         manifest = json.loads(archive.read("manifest.json"))
@@ -59,7 +60,7 @@ def stored(baked: Path) -> tuple[dict, np.ndarray, bytes]:
         return entry, mask, archive.read("photo.dxt1")
 
 
-def shown(entry: dict, mask: np.ndarray, x: float, y: float) -> int:
+def shown(entry: dict[str, Any], mask: np.ndarray, x: float, y: float) -> int:
     """The mask's value at a map point."""
     column = int((x - entry["west"]) / entry["size"][0] * mask.shape[1])
     row = int((entry["north"] - y) / entry["size"][1] * mask.shape[0])

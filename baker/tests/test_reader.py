@@ -59,7 +59,7 @@ def test_inline_structure_is_found() -> None:
     assert weir.distance == pytest.approx(50.0)
 
 
-def test_missing_file_and_steady_plan_fail_clearly(tmp_path) -> None:  # noqa: ANN001
+def test_missing_file_and_steady_plan_fail_clearly(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError):
         read_plan(tmp_path / "nothing.p01.hdf")
 

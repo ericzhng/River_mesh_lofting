@@ -24,7 +24,7 @@ NODATA = -9999.0
 
 
 def plane(x: np.ndarray, y: np.ndarray) -> np.ndarray:
-    return 20.0 + 0.002 * x + 0.01 * y
+    return np.asarray(20.0 + 0.002 * x + 0.01 * y)
 
 
 def write_raster(
@@ -82,7 +82,7 @@ def channel_of(scene: package.Scene) -> shapely.Geometry:
     return shapely.union_all(np.concatenate([[footprint(scene.reaches)], *patches]))
 
 
-def test_raster_is_sampled_between_cells(tmp_path: Path, extent: tuple) -> None:
+def test_raster_is_sampled_between_cells(tmp_path: Path, extent: tuple[float, float, float, float]) -> None:
     terrain = Terrain(raster_over(tmp_path, extent))
     points = np.array([[extent[0] + 123.4, extent[1] + 56.7], [extent[0] - 1000.0, extent[1]]])
     got = terrain.sample(points, CELL)
@@ -90,7 +90,9 @@ def test_raster_is_sampled_between_cells(tmp_path: Path, extent: tuple) -> None:
     assert np.isnan(got[1])
 
 
-def test_ground_follows_the_terrain_and_meets_the_bank(tmp_path: Path, extent: tuple) -> None:
+def test_ground_follows_the_terrain_and_meets_the_bank(
+    tmp_path: Path, extent: tuple[float, float, float, float]
+) -> None:
     model = read_plan(DATA / "u06_junction.p01.hdf")
     scene = package.build_scene(model, package.Options(terrain=raster_over(tmp_path, extent)))
     assert scene.ground is not None
@@ -107,12 +109,14 @@ def test_ground_follows_the_terrain_and_meets_the_bank(tmp_path: Path, extent: t
     assert len(gap) > 0.9 * len(rim) and max(gap) < 0.1
 
 
-def test_ground_is_thinned_where_flat_and_keeps_a_dyke(tmp_path: Path, extent: tuple) -> None:
+def test_ground_is_thinned_where_flat_and_keeps_a_dyke(
+    tmp_path: Path, extent: tuple[float, float, float, float]
+) -> None:
     model = read_plan(DATA / "u06_junction.p01.hdf")
     crest = float(np.median([s.cut_line[:, 0].mean() for s in model.sections]))  # across the valley
 
     def dyke(x: np.ndarray, y: np.ndarray) -> np.ndarray:
-        return plane(x, y) + 3.0 * np.clip(1.0 - np.abs(x - crest) / 20.0, 0.0, 1.0)
+        return np.asarray(plane(x, y) + 3.0 * np.clip(1.0 - np.abs(x - crest) / 20.0, 0.0, 1.0))
 
     path = raster_over(tmp_path, extent, surface=dyke)
     scene = package.build_scene(model, package.Options(terrain=path))
@@ -135,7 +139,7 @@ def test_ground_is_thinned_where_flat_and_keeps_a_dyke(tmp_path: Path, extent: t
     assert len(points) < 0.25 * shapely.area(shapely.buffer(channel, 500.0)) / CELL**2
 
 
-def test_missing_cells_fall_back_to_the_apron(tmp_path: Path, extent: tuple) -> None:
+def test_missing_cells_fall_back_to_the_apron(tmp_path: Path, extent: tuple[float, float, float, float]) -> None:
     model = read_plan(DATA / "u06_junction.p01.hdf")
     scene = package.build_scene(model, package.Options(terrain=raster_over(tmp_path, extent, hole=True)))
     assert scene.ground is not None

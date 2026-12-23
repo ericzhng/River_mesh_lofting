@@ -7,6 +7,7 @@ import json
 import subprocess
 import zipfile
 from pathlib import Path
+from typing import Any
 
 import h5py
 import numpy as np
@@ -142,12 +143,12 @@ def test_lookup_of_cells_with_different_numbers_of_corners() -> None:
     assert (found.cell[row, column] == np.arange(len(centres))).mean() > 0.99
 
 
-def _read(path: Path) -> tuple[dict, dict[str, bytes]]:
+def _read(path: Path) -> tuple[dict[str, Any], dict[str, bytes]]:
     with zipfile.ZipFile(path) as archive:
         return json.loads(archive.read("manifest.json")), {n: archive.read(n) for n in archive.namelist()}
 
 
-def _cells(manifest: dict, files: dict[str, bytes], table: str) -> np.ndarray:
+def _cells(manifest: dict[str, Any], files: dict[str, bytes], table: str) -> np.ndarray:
     """(times, texels, 4) values of a 16-bit cell table."""
     found = manifest["cells"][table]
     raw = np.frombuffer(files[f"cells_{table}.bin"], "<u2").reshape(len(manifest["time_s"]), -1, 4)

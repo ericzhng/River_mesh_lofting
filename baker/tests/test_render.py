@@ -59,7 +59,7 @@ def _picture(shot: Path) -> np.ndarray:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")  # a picture has no map coordinates
         with rasterio.open(shot) as data:
-            return np.moveaxis(data.read()[:3], 0, -1).astype(float)
+            return np.asarray(np.moveaxis(data.read()[:3], 0, -1), dtype=float)
 
 
 def _coloured(pixels: np.ndarray) -> np.ndarray:

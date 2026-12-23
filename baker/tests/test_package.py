@@ -103,7 +103,10 @@ def test_viewer_saved_views_flight_and_video_writer(tmp_path: Path) -> None:
 def check_avi(path: Path, width: int, height: int, frames: int) -> None:
     """The headers and the index of a motion JPEG file agree with its contents."""
     data = path.read_bytes()
-    word = lambda at: int.from_bytes(data[at : at + 4], "little")  # noqa: E731
+
+    def word(at: int) -> int:
+        return int.from_bytes(data[at : at + 4], "little")
+
     assert data[:4] == b"RIFF" and data[8:12] == b"AVI " and word(4) == len(data) - 8
     assert (word(48), word(64), word(68), word(140)) == (frames, width, height, frames)
     index = data.rindex(b"idx1")
