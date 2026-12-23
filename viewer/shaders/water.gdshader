@@ -196,7 +196,9 @@ void fragment() {
 		ALPHA = smoothstep(0.0, 0.06, depth);
 		if (rays_on) {
 			if (foam < 0.5) {
-				RADIANCE = textureLod(rays, SCREEN_UV + slope * strength * 0.7 * fade, 0.0);
+				// Ripples bend the image less in the shallows, so that a bank meets its own reflection.
+				float bend = strength * 0.7 * fade * smoothstep(0.0, 1.0, depth);
+				RADIANCE = textureLod(rays, SCREEN_UV + slope * bend, 0.0);
 			}
 		} else if (reflect_steps > 0 && foam < 0.5) {
 			RADIANCE = scene_reflection(screen, depth_map, VERTEX, reflect(-VIEW, NORMAL), PROJECTION_MATRIX,
