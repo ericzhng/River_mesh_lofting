@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
+from xml.etree import ElementTree
 
+import h5py
 import numpy as np
 from scipy.ndimage import map_coordinates
+
+from .hdf import text
 
 
 def same_projection(ours: str, theirs: str) -> bool:
@@ -28,8 +32,37 @@ def same_projection(ours: str, theirs: str) -> bool:
     )
 
 
+def _layers(path: Path) -> list[Path]:
+    """The files to read for a raster, the one that counts first.
+
+    HEC-RAS lists the rasters of a terrain highest priority first in its ``.vrt``, while other readers of a VRT
+    draw each over the ones before: read as written, a coarse raster meant to fill the gaps would cover the
+    survey. The ``.hdf`` of the same name beside it tells that the VRT is a terrain of HEC-RAS.
+
+    Args:
+        path: The raster file asked for.
+
+    Returns:
+        The rasters of a HEC-RAS terrain in its order of priority; otherwise ``path`` alone.
+    """
+    record = path.with_suffix(".hdf")
+    if path.suffix.lower() != ".vrt" or not record.is_file():
+        return [path]
+    sources = [element.text for element in ElementTree.parse(path).iter("SourceFilename") if element.text]
+    names = list(dict.fromkeys(sources))  # a VRT names a file once for each band
+    with h5py.File(record) as hdf:
+        if "Terrain" not in hdf:
+            return [path]
+        entries = [group.attrs for group in hdf["Terrain"].values() if "File" in group.attrs]
+        # Older terrains have no priority number: then the order in the VRT is all there is.
+        priority = {Path(text(a["File"])).name: int(a.get("Priority", 0)) for a in entries}
+    if not names or any(Path(name).name not in priority for name in names):
+        return [path]
+    return [path.parent / name for name in sorted(names, key=lambda name: priority[Path(name).name])]
+
+
 class Terrain:
-    """A north-up elevation raster, sampled in the metric map coordinates of the model."""
+    """A north-up elevation raster, or the rasters of a HEC-RAS terrain, sampled in metric map coordinates."""
 
     def __init__(self, path: str | Path, unit: float = 1.0) -> None:
         """Open a raster.
@@ -50,12 +83,20 @@ class Terrain:
         except ImportError as error:
             raise ValueError("Reading terrain needs rasterio: pip install rasterio") from error
         self.unit = unit
-        with rasterio.open(self.path) as data:
-            if data.transform.b or data.transform.d or data.transform.e >= 0:
-                raise ValueError(f"{self.path.name}: only north-up rasters are supported.")
-            self.wkt = data.crs.to_wkt() if data.crs else ""
-            self.resolution = float(min(data.transform.a, -data.transform.e)) * unit
-            self.bounds = tuple(v * unit for v in data.bounds)  # west, south, east, north
+        self.layers = _layers(self.path)
+        self.wkt = ""
+        cells, corners = [], []
+        for layer in self.layers:
+            with rasterio.open(layer) as data:
+                if data.transform.b or data.transform.d or data.transform.e >= 0:
+                    raise ValueError(f"{layer.name}: only north-up rasters are supported.")
+                self.wkt = self.wkt or (data.crs.to_wkt() if data.crs else "")
+                cells.append(float(min(data.transform.a, -data.transform.e)) * unit)
+                corners.append(data.bounds)
+        self.resolution = min(cells)
+        west, south, east, north = (np.array(side) for side in zip(*corners, strict=True))
+        # west, south, east, north
+        self.bounds = tuple(float(v) * unit for v in (west.min(), south.min(), east.max(), north.max()))
 
     def same_projection(self, wkt: str) -> bool:
         """Whether the raster is in the projection given as WKT; True when either side does not say."""
@@ -71,12 +112,22 @@ class Terrain:
         Returns:
             (N,) elevations [m], NaN outside the raster or next to missing cells.
         """
+        out = np.full(len(xy), np.nan)
+        for layer in self.layers:  # each fills what those before it leave open
+            missing = np.flatnonzero(np.isnan(out))
+            if not len(missing):
+                break
+            out[missing] = self._read(layer, xy[missing], spacing)
+        return out
+
+    def _read(self, layer: Path, xy: np.ndarray, spacing: float) -> np.ndarray:
+        """:meth:`sample` of one raster file."""
         import rasterio
         from rasterio.enums import Resampling
         from rasterio.windows import Window
 
         out = np.full(len(xy), np.nan)
-        with rasterio.open(self.path) as data:
+        with rasterio.open(layer) as data:
             x, y = xy[:, 0] / self.unit, xy[:, 1] / self.unit
             back = ~data.transform
             col, row = back.a * x + back.b * y + back.c, back.d * x + back.e * y + back.f
@@ -85,7 +136,8 @@ class Terrain:
                 return out
             c0, c1 = max(int(col[inside].min()) - 2, 0), min(int(col[inside].max()) + 3, data.width)
             r0, r1 = max(int(row[inside].min()) - 2, 0), min(int(row[inside].max()) + 3, data.height)
-            shrink = max(1.0, 0.5 * spacing / self.resolution)
+            resolution = float(min(data.transform.a, -data.transform.e)) * self.unit
+            shrink = max(1.0, 0.5 * spacing / resolution)
             shape = (max(2, round((r1 - r0) / shrink)), max(2, round((c1 - c0) / shrink)))
             band = data.read(
                 1,
