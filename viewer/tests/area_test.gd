@@ -18,6 +18,8 @@ func _run() -> void:
 	root.add_child(_main)
 	for i in 5:
 		await physics_frame
+	while _main.package == null:  # read in the background
+		await process_frame
 	var package: RiverPackage = _main.package
 	var rig: CameraRig = _main.rig
 	var area: Dictionary = package.areas[0]

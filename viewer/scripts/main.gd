@@ -19,6 +19,9 @@ var _frame := 0
 var _bench_start := 0
 var _render_ms := {"gpu": 0.0, "cpu": 0.0}  # summed over the timed frames
 var _load_seconds := 0.0
+var _reading: RiverPackage  # a package being read in the background
+var _reader: Thread
+var _read_since := 0  # [us]
 var _dialog := FileDialog.new()
 var _quit := ConfirmationDialog.new()
 
@@ -85,9 +88,41 @@ func _parse(args: PackedStringArray) -> Dictionary:
 	return options
 
 
+## Open a package: read it in the background, with a progress bar, then show it.
 func open(path: String) -> void:
-	var started := Time.get_ticks_usec()
-	var loaded := RiverPackage.load_file(path)
+	if _reading != null:
+		return  # one at a time
+	_read_since = Time.get_ticks_usec()
+	_reading = RiverPackage.new()
+	_reader = Thread.new()
+	_reader.start(_reading.read.bind(path))
+	hud.show_loading("Opening %s" % path.get_file(), 0.0)
+
+
+## Open a package and show it before returning.
+func open_now(path: String) -> void:
+	_read_since = Time.get_ticks_usec()
+	_show(RiverPackage.load_file(path))
+
+
+func _finish_reading() -> void:
+	hud.show_loading(hud.loading_text(), _reading.progress)
+	if _reader.is_alive():
+		return
+	_reader.wait_to_finish()
+	var loaded := _reading
+	_reading = null
+	loaded.unpack()  # rendering resources are made on this thread
+	hud.hide_loading()
+	_show(loaded)
+
+
+func _exit_tree() -> void:
+	if _reading != null:
+		_reader.wait_to_finish()
+
+
+func _show(loaded: RiverPackage) -> void:
 	if not loaded.error.is_empty():
 		push_error(loaded.error)
 		OS.alert(loaded.error, "River Viewer")
@@ -107,7 +142,7 @@ func open(path: String) -> void:
 	scenery.fit(bounds)
 	hud.setup(package, playback, rig)
 	_set_color_mode(_color_mode)  # the new water material starts realistic
-	_load_seconds = (Time.get_ticks_usec() - started) / 1e6
+	_load_seconds = (Time.get_ticks_usec() - _read_since) / 1e6
 	_apply_options()
 
 
@@ -196,6 +231,8 @@ func _set_exaggeration(value: float) -> void:
 
 
 func _process(delta: float) -> void:
+	if _reading != null:
+		_finish_reading()
 	if package == null:
 		return
 	var step := 1.0 / 60.0 if _options.has("shot") else delta

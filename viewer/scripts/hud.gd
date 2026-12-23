@@ -20,6 +20,9 @@ var map := MapView.new()
 var probe := ProbePanel.new()
 var legend := Legend.new()
 
+var _loading := PanelContainer.new()
+var _loading_label := Label.new()
+var _loading_bar := ProgressBar.new()
 var _play := Button.new()
 var _slider := HSlider.new()
 var _clock := Label.new()
@@ -75,6 +78,38 @@ func _ready() -> void:
 	bar.add_child(_slider)
 	_clock.custom_minimum_size.x = 300
 	bar.add_child(_clock)
+
+	var column := VBoxContainer.new()
+	column.add_child(_loading_label)
+	_loading_bar.custom_minimum_size.x = 360
+	_loading_bar.max_value = 1.0
+	_loading_bar.step = 0.0
+	column.add_child(_loading_bar)
+	var padding := MarginContainer.new()
+	for side: String in ["left", "top", "right", "bottom"]:
+		padding.add_theme_constant_override("margin_" + side, 16)
+	padding.add_child(column)
+	_loading.add_child(padding)
+	_loading.set_anchors_preset(Control.PRESET_CENTER)
+	_loading.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_loading.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_loading.visible = false
+	root.add_child(_loading)
+
+
+## Show what is being opened and how far it has got (0 to 1).
+func show_loading(text: String, share: float) -> void:
+	_loading_label.text = text
+	_loading_bar.value = share
+	_loading.visible = true
+
+
+func loading_text() -> String:
+	return _loading_label.text
+
+
+func hide_loading() -> void:
+	_loading.visible = false
 
 
 func _anchor(control: Control, corner: Vector2, rect: Rect2) -> void:

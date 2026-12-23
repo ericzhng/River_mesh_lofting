@@ -6,6 +6,7 @@ const FORMAT := 3
 const GRAVITY := 9.80665
 
 var error := ""
+var progress := 0.0  # share of the file read so far; read() writes it, also from a thread
 var manifest: Dictionary
 var times: PackedFloat64Array
 var n_sections := 0
@@ -41,24 +42,38 @@ var lanes_data: ImageTexture
 var lane_count := 0
 var lane_samples := 0
 
-var _zip := ZIPReader.new()
+var _raw := {}  # entry name -> bytes, between read() and unpack()
 
 
 static func load_file(path: String) -> RiverPackage:
 	var package := RiverPackage.new()
-	package._load(path)
+	package.read(path)
+	package.unpack()
 	return package
 
 
-func _load(path: String) -> void:
-	if _zip.open(path) != OK:
+## Read and decompress the whole file. Touches no rendering resource, so it may run in a thread.
+func read(path: String) -> void:
+	var zip := ZIPReader.new()
+	if zip.open(path) != OK:
 		error = "Cannot open %s" % path
 		return
-	var parsed: Variant = JSON.parse_string(_zip.read_file("manifest.json").get_string_from_utf8())
+	var parsed: Variant = JSON.parse_string(zip.read_file("manifest.json").get_string_from_utf8())
 	if not parsed is Dictionary or int(parsed.get("format", -1)) != FORMAT:
 		error = "%s is not a river package of format %d" % [path, FORMAT]
 		return
 	manifest = parsed
+	var entries := zip.get_files()
+	for i in entries.size():
+		_raw[entries[i]] = zip.read_file(entries[i])
+		progress = float(i + 1) / entries.size()
+	zip.close()
+
+
+## Make the textures and meshes of what read() read; does nothing after an error.
+func unpack() -> void:
+	if not error.is_empty():
+		return
 	times = PackedFloat64Array(manifest["time_s"])
 	n_sections = int(manifest["n_sections"])
 	n_times = times.size()
@@ -91,7 +106,7 @@ func _load(path: String) -> void:
 	if lane_count > 0:
 		lanes_position = _texture(_bytes("lanes_position"), lane_samples, lane_count)
 		lanes_data = _texture(_bytes("lanes_data"), lane_samples, lane_count)
-	_zip.close()
+	_raw.clear()
 
 
 func _load_areas() -> void:
@@ -123,7 +138,7 @@ func _load_areas() -> void:
 
 
 func _bytes(entry: String) -> PackedByteArray:
-	return _zip.read_file(entry + ".bin")
+	return _raw[entry + ".bin"]
 
 
 func _floats(entry: String) -> PackedFloat32Array:

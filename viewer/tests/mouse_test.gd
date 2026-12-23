@@ -21,6 +21,8 @@ func _run() -> void:
 	root.add_child(_main)
 	for i in 5:
 		await physics_frame
+	while _main.package == null:  # read in the background
+		await process_frame
 	_rig = _main.rig
 	_rig.clicked.connect(func(_at: Vector2) -> void: _clicks += 1)
 	_bird_view()
@@ -149,7 +151,7 @@ func _overview_map() -> void:
 ## Opening another file keeps the colour mode that the legend shows.
 func _reopen() -> void:
 	_main._set_color_mode(2)
-	_main.open(OS.get_cmdline_user_args()[0])
+	_main.open_now(OS.get_cmdline_user_args()[0])
 	var shown: int = _main.builder.water_material.get_shader_parameter("color_mode")
 	_check(shown == 2, "the colour mode survives opening a file")
 
