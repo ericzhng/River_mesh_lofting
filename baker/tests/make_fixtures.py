@@ -18,6 +18,9 @@ CASES = {
     "c06_network": f"{TRUTH}/coupled_1d2d/c06_realistic_network/model/fd1d_preissmann/c06_realistic_network.p01.hdf",
     "u07_weir": f"{TRUTH}/fd1d_preissmann/u07_inline_weir/model/u07_inline_weir.p01.hdf",
     "ex1_us": "trunk/ex1_hecras_1d_unsteady/reach1.p01.hdf",
+    "u08_sluice_gate": f"{TRUTH}/fd1d_preissmann/u08_sluice_gate/model/u08_sluice_gate.p01.hdf",
+    "u11_culvert": f"{TRUTH}/fd1d_preissmann/u11_culvert/model/u11_culvert.p01.hdf",
+    "u12_bridge": f"{TRUTH}/fd1d_preissmann/u12_bridge/model/u12_bridge.p01.hdf",
     "s06_steady": f"{TRUTH}/steady1d_standard_step/s06_junction/model/s06_junction.p01.hdf",
 }
 # Written by demo/confluence/make_demo.py in this repository: a meandering confluence with floodplains.
@@ -46,7 +49,21 @@ KEEP = (
         )
     ]
     + [f"Geometry/River Centerlines/{name}" for name in ("Attributes", "Polyline Info", "Polyline Points")]
-    + [f"Geometry/Structures/{name}" for name in ("Attributes", "Profile Data", "Table Info")]
+    + [
+        f"Geometry/Structures/{name}"
+        for name in (
+            "Attributes",
+            "Profile Data",
+            "Table Info",
+            "Pier Attributes",
+            "Pier Data",
+            "Culvert Groups/Attributes",
+            "Culvert Groups/Barrels/Attributes",
+            "Gate Groups/Attributes",
+            "Gate Groups/Openings/Attributes",
+        )
+    ]
+    + [f"{SERIES}/Inline Structures/River Main 951/Gate Groups/Gate #1"]
     + [
         f"{SERIES}/{name}"
         for name in (

@@ -12,8 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import apron, compare, flow, junction
-from .geom import right_of
+from . import apron, compare, flow, junction, structures
 from .hecras import FOOT
 from .layout import Layout, layout
 from .loft import Columns, Strip, column_counts, columns, join, loft_reaches
@@ -21,7 +20,7 @@ from .mesh import Mesh, from_strip, merge
 from .model import Model
 from .terrain import Terrain
 
-FORMAT = 1
+FORMAT = 2
 MAX_TEXTURE = 16384
 MAX_VERTICES = 2_000_000
 
@@ -304,7 +303,7 @@ def write(model: Model, scene: Scene, path: str | Path, other: Model | None = No
                 "centerline": np.round(np.column_stack([points[:, 0] - x0, y0 - points[:, 1]]), 3).tolist(),
             }
         )
-    structures = [_structure(model, scene, k, local) for k in range(len(model.structures))]
+    built = _structures(model, scene, len(times), local, arrays)
 
     depth = max(float((model.results.stage[:, i] - s.elevation.min()).max()) for i, s in enumerate(model.sections))
     everything = np.concatenate([local(m.points) for m in scene.meshes.values()])
@@ -332,7 +331,7 @@ def write(model: Model, scene: Scene, path: str | Path, other: Model | None = No
         },
         "sections": sections,
         "reaches": reaches,
-        "structures": structures,
+        "structures": built,
     }
     path.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=3) as archive:
@@ -343,25 +342,26 @@ def write(model: Model, scene: Scene, path: str | Path, other: Model | None = No
     return path
 
 
-def _structure(model: Model, scene: Scene, k: int, local) -> dict:  # noqa: ANN001
-    structure = model.structures[k]
-    reach = model.reaches[structure.reach]
-    i = structure.after_section
-    j = reach.sections[min(reach.sections.index(i) + 1, len(reach.sections) - 1)]
-    a, b = scene.placement.placed[i], scene.placement.placed[j]
-    t = float(np.clip(structure.distance / max(b.chainage - a.chainage, 1e-9), 0, 1))
-    plan = (1 - t) * a.at_station(structure.station) + t * b.at_station(structure.station)
-    top = local(np.column_stack([plan, structure.elevation]))
-    bed = min(model.sections[i].elevation.min(), model.sections[j].elevation.min())
-    path = scene.placement.paths[structure.reach]
-    along = path.tangent(a.chainage + structure.distance)
-    across = right_of(along)
-    return {
-        "kind": structure.kind,
-        "rs": structure.rs,
-        "reach_index": structure.reach,
-        "top": np.round(top, 3).tolist(),
-        "bottom": float(local(np.array([0.0, 0.0, bed]))[1]),
-        "width": max(structure.width, 0.5),
-        "across": [float(across[0]), float(-across[1])],
-    }
+def _structures(model: Model, scene: Scene, n_times: int, local, arrays: dict) -> list[dict]:  # noqa: ANN001
+    """Add the meshes of every structure to ``arrays`` and describe them."""
+    described = []
+    for k, structure in enumerate(model.structures):
+        reach = model.reaches[structure.reach]
+        i = structure.after_section
+        j = reach.sections[min(reach.sections.index(i) + 1, len(reach.sections) - 1)]
+        solids = structures.build(
+            structure,
+            (model.sections[i], model.sections[j]),
+            (scene.placement.placed[i], scene.placement.placed[j]),
+        )
+        name = f"structure_{k}"
+        arrays[f"{name}/position"] = local(solids.triangles.reshape(-1, 3))
+        gates = []
+        for g, leaf in enumerate(solids.leaves):
+            arrays[f"{name}_gate_{g}/position"] = local(leaf.triangles.reshape(-1, 3))
+            opening = leaf.opening[:: _stride(model)] if len(leaf.opening) > 1 else np.repeat(leaf.opening, n_times)
+            gates.append({"mesh": f"{name}_gate_{g}", "sign": leaf.sign, "opening": np.round(opening, 4).tolist()})
+        described.append(
+            {"kind": structure.kind, "rs": structure.rs, "reach_index": structure.reach, "mesh": name, "gates": gates}
+        )
+    return described

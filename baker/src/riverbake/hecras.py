@@ -8,7 +8,7 @@ import h5py
 import numpy as np
 
 from .hdf import pieces, read, text
-from .model import Junction, Model, Reach, Results, Section, Structure
+from .model import Culvert, Gate, Junction, Model, Pier, Reach, Results, Section, Structure
 
 FOOT = 0.3048
 _SERIES = "Results/Unsteady/Output/Output Blocks/Base Output/Unsteady Time Series"
@@ -165,11 +165,17 @@ def _structures(
     attributes = read(group, "Attributes")
     profile = read(group, "Profile Data").astype(float) * scale if "Profile Data" in group else np.zeros((0, 2))
     table = read(group, "Table Info") if "Table Info" in group else None
+
+    def outline(i: int, name: str) -> np.ndarray:
+        assert table is not None
+        start, count = table[i][f"{name} (Index)"], table[i][f"{name} (Count)"]
+        return profile[start : start + count]
+
     found: list[Structure] = []
     skipped: set[str] = set()
     for i, row in enumerate(attributes):
         kind = text(row["Type"])
-        if kind != "Inline" or table is None:
+        if kind not in ("Inline", "Bridge") or table is None:
             skipped.add(kind)
             continue
         river, name, rs = text(row["River"]), text(row["Reach"]), text(row["RS"])
@@ -177,17 +183,17 @@ def _structures(
         if index is None:
             notes.append(f"{kind} structure at {river} {name} {rs} belongs to no drawn reach.")
             continue
-        at = _river_station(rs)
         members = {k: _river_station(sections[k].rs) for k in reaches[index].sections}
+        at = _river_station(rs)
         upstream = [k for k, station in members.items() if at is not None and station is not None and station > at]
-        start, count = table[i]["Centerline Profile (Index)"], table[i]["Centerline Profile (Count)"]
-        crest = profile[start : start + count]
-        if not upstream or len(crest) < 2:
+        crest = outline(i, "Centerline Profile" if kind == "Inline" else "US BR Weir Profile")
+        low = outline(i, "US BR Lid Profile") if kind == "Bridge" else np.zeros((0, 2))
+        if not upstream or len(crest) < 2 or (kind == "Bridge" and len(low) < 2):
             skipped.add(kind)
             continue
         found.append(
             Structure(
-                kind=kind,
+                kind=kind.lower(),
                 reach=index,
                 rs=rs,
                 after_section=upstream[-1],
@@ -195,11 +201,85 @@ def _structures(
                 width=float(np.nan_to_num(row["Weir Width"])) * scale,
                 station=crest[:, 0],
                 elevation=crest[:, 1],
+                low_station=low[:, 0],
+                low_elevation=low[:, 1],
+                piers=_piers(group, i, scale),
+                culverts=_culverts(group, i, scale),
+                gates=_gates(hdf, i, f"{river} {name} {rs}", scale),
             )
         )
     if skipped:
         notes.append(f"Structures not drawn: {', '.join(sorted(skipped))}.")
     return found
+
+
+def _records(group: h5py.Group, path: str, structure: int) -> list[np.void]:
+    """Rows of a structure table that belong to one structure."""
+    if path not in group:
+        return []
+    return [row for row in read(group, path) if row["Structure ID"] == structure]
+
+
+def _piers(group: h5py.Group, structure: int, scale: float) -> list[Pier]:
+    rows = _records(group, "Pier Attributes", structure)
+    if not rows:
+        return []
+    data = read(group, "Pier Data").astype(float) * scale  # width, elevation
+    return [
+        Pier(float(row["US Station"]) * scale, data[row["US Profile (Index)"] :][: row["US Profile (Count)"]])
+        for row in rows
+        if row["US Profile (Count)"] >= 2
+    ]
+
+
+def _culverts(group: h5py.Group, structure: int, scale: float) -> list[Culvert]:
+    barrels = _records(group, "Culvert Groups/Barrels/Attributes", structure)
+    culverts = []
+    for k, row in enumerate(_records(group, "Culvert Groups/Attributes", structure)):
+        stations = [
+            (float(b["US Station"]) * scale, float(b["DS Station"]) * scale)
+            for b in barrels
+            if b["Culvert Group ID"] == k
+        ]
+        sizes = {name: float(np.nan_to_num(row[name])) * scale for name in ("Rise", "Span", "Length", "US Distance")}
+        culverts.append(
+            Culvert(
+                shape=int(row["Shape"]),
+                rise=sizes["Rise"],
+                span=sizes["Span"] or sizes["Rise"],
+                length=sizes["Length"],
+                us_distance=sizes["US Distance"],
+                us_invert=float(row["US Invert"]) * scale,
+                ds_invert=float(row["DS Invert"]) * scale,
+                stations=stations,
+            )
+        )
+    return culverts
+
+
+def _gates(hdf: h5py.File, structure: int, label: str, scale: float) -> list[Gate]:
+    group = hdf["Geometry/Structures"]
+    openings = _records(group, "Gate Groups/Openings/Attributes", structure)
+    gates = []
+    for k, row in enumerate(_records(group, "Gate Groups/Attributes", structure)):
+        name = text(row["Name"])
+        series = f"{_SERIES}/Inline Structures/{label}/Gate Groups/{name}"
+        opening = np.zeros(1)
+        if series in hdf:
+            variables = [text(v[0]) for v in hdf[series].attrs["Variable_Unit"]]
+            opening = read(hdf, series)[:, variables.index("Gate Opening")].astype(float) * scale
+        gates.append(
+            Gate(
+                name=name,
+                width=float(row["Width"]) * scale,
+                height=float(row["Height"]) * scale,
+                invert=float(row["Invert"]) * scale,
+                method=int(row["Method"]),
+                stations=[float(o["Station"]) * scale for o in openings if o["Gate Group ID"] == k],
+                opening=np.nan_to_num(opening),
+            )
+        )
+    return gates
 
 
 def _results(hdf: h5py.File, sections: list[Section], scale: float) -> Results:

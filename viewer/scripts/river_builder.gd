@@ -13,6 +13,7 @@ var ground_node: MeshInstance3D
 var bodies := Node3D.new()  # unscaled collision shapes for walking
 
 var _patch_materials: Array[ShaderMaterial] = []
+var _gates: Array[Dictionary] = []  # moving leaves: node, sign, opening series
 
 
 func build(river: RiverPackage) -> void:
@@ -55,6 +56,7 @@ func build(river: RiverPackage) -> void:
 
 func update(playback: Playback, delta: float) -> void:
 	var frame := package.frame_of(playback.time)
+	_move_gates(frame)
 	water_material.set_shader_parameter("frame", frame)
 	water_material.set_shader_parameter("flow_time", playback.flow_time)
 	tracer_process.set_shader_parameter("frame", frame)
@@ -100,29 +102,32 @@ func _add_body(mesh: ArrayMesh) -> void:
 
 
 func _build_structures() -> void:
-	var concrete := StandardMaterial3D.new()
-	concrete.albedo_color = Color(0.55, 0.54, 0.5)
-	concrete.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var concrete := _solid(Color(0.55, 0.54, 0.5), 0.0, 0.9)
+	var steel := _solid(Color(0.2, 0.24, 0.27), 0.6, 0.45)
 	for structure: Dictionary in package.manifest["structures"]:
-		var top: Array = structure["top"]
-		var bottom := float(structure["bottom"])
-		var across: Array = structure["across"]
-		# "across" is the right-hand normal; the flow direction is what the width runs along.
-		var along := Vector3(-across[1], 0.0, across[0]).normalized() * float(structure["width"]) * 0.5
-		var surface := SurfaceTool.new()
-		surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-		for i in top.size() - 1:
-			var a := Vector3(top[i][0], top[i][1], top[i][2])
-			var b := Vector3(top[i + 1][0], top[i + 1][1], top[i + 1][2])
-			var a0 := Vector3(a.x, bottom, a.z)
-			var b0 := Vector3(b.x, bottom, b.z)
-			for quad in [[a - along, b - along, b + along, a + along],
-					[a0 - along, b0 - along, b - along, a - along],
-					[a + along, b + along, b0 + along, a0 + along]]:
-				for k in [0, 1, 2, 0, 2, 3]:
-					surface.add_vertex(quad[k])
-		surface.generate_normals()
-		_instance(surface.commit(), concrete)
+		_instance(package.solids[structure["mesh"]], concrete)
+		for gate: Dictionary in structure["gates"]:
+			var node := _instance(package.solids[gate["mesh"]], steel)
+			_gates.append({"node": node, "sign": float(gate["sign"]), "opening": gate["opening"]})
+
+
+func _solid(color: Color, metallic: float, roughness: float) -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	material.albedo_color = color
+	material.metallic = metallic
+	material.roughness = roughness
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return material
+
+
+## Gate leaves move by the opening HEC-RAS computed.
+func _move_gates(frame: float) -> void:
+	for gate: Dictionary in _gates:
+		var opening: Array = gate["opening"]
+		var t0 := int(frame)
+		var t1 := mini(t0 + 1, opening.size() - 1)
+		var node: MeshInstance3D = gate["node"]
+		node.position.y = gate["sign"] * lerpf(opening[t0], opening[t1], frame - t0)
 
 
 func _build_overlay() -> void:

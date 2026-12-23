@@ -118,13 +118,14 @@ The tests use trimmed HEC-RAS results in `baker/tests/data/`. Some run the viewe
 | Bed and water between sections | Interpolated |
 | Speed across a section | Estimated from depth and Manning's n, scaled to carry the HEC-RAS flow. On the compound test section it differs from the HEC-RAS flow distribution by 0.06 m/s on average and 0.15 m/s at most |
 | Junction surface | Estimated: HEC-RAS 1D has no geometry there (tinted when cross-sections are shown) |
+| Bridges, inline structures, culverts, gates | Sizes, levels and gate openings from HEC-RAS. Arch culverts are drawn as half ellipses on upright sides, radial gates as a curved leaf that lifts straight |
 | Ground beyond the sections | The terrain raster if one is given, eased into the bank heights next to the channel; otherwise decoration only |
 
 ## Limits
 
 - 1D networks only: 2D flow areas are not shown.
 - A steady plan plays its profiles one at a time, without blending between them.
-- Inline structures are drawn as plain blocks; lateral structures, bridges and culverts are not drawn.
+- Lateral structures and storage-area connections are not drawn.
 - Tested with HEC-RAS 7.0.2 results.
 - At most 16,384 cross-sections and 16,384 time steps (longer runs are thinned).
 - If map coordinates do not agree with section widths or reach lengths, reaches are drawn straight from their lengths and the viewer says so.

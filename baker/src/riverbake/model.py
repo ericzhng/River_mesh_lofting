@@ -70,17 +70,57 @@ class Junction:
 
 
 @dataclass
-class Structure:
-    """An inline structure between two sections of a reach."""
+class Culvert:
+    """A group of equal barrels."""
 
-    kind: str
+    shape: int  # HEC-RAS shape number: 1 circle, 2 box, 3 pipe arch, 4 ellipse, 5 to 9 arches
+    rise: float
+    span: float
+    length: float
+    us_distance: float  # from the upstream section to the inlet [m]
+    us_invert: float
+    ds_invert: float
+    stations: list[tuple[float, float]]  # (upstream, downstream) centre station of each barrel
+
+
+@dataclass
+class Gate:
+    """A group of equal gates."""
+
+    name: str
+    width: float
+    height: float
+    invert: float
+    method: int  # HEC-RAS gate type: 0 sluice, 1 radial, 3 overflow
+    stations: list[float]  # centre station of each opening
+    opening: np.ndarray  # (n_times,) how far the gates are open [m]
+
+
+@dataclass
+class Pier:
+    """One bridge pier."""
+
+    station: float
+    profile: np.ndarray  # (k, 2) width and elevation, rising
+
+
+@dataclass
+class Structure:
+    """An inline structure or a bridge between two sections of a reach."""
+
+    kind: str  # "inline" or "bridge"
     reach: int
     rs: str
     after_section: int  # index of the section just upstream
     distance: float  # from that section [m]
     width: float  # along the flow [m]
-    station: np.ndarray  # crest profile stations [m]
-    elevation: np.ndarray  # crest profile elevations [m]
+    station: np.ndarray  # crest or deck profile stations [m]
+    elevation: np.ndarray  # crest or deck profile elevations [m]
+    low_station: np.ndarray = field(default_factory=lambda: np.zeros(0))  # bridges: underside of the deck
+    low_elevation: np.ndarray = field(default_factory=lambda: np.zeros(0))
+    piers: list[Pier] = field(default_factory=list)
+    culverts: list[Culvert] = field(default_factory=list)
+    gates: list[Gate] = field(default_factory=list)
 
 
 @dataclass

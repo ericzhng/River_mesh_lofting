@@ -2,7 +2,7 @@ class_name RiverPackage
 extends RefCounted
 ## Reads a .river package written by riverbake and answers questions about it.
 
-const FORMAT := 1
+const FORMAT := 2
 const GRAVITY := 9.80665
 
 var error := ""
@@ -21,6 +21,7 @@ var texture_c: ImageTexture
 var meshes: Dictionary = {}  # name -> ArrayMesh
 var mesh_kinds: Dictionary = {}  # name -> "reach" or "junction"
 var ground: ArrayMesh
+var solids: Dictionary = {}  # name -> ArrayMesh of a structure or gate
 var lanes_position: ImageTexture
 var lanes_data: ImageTexture
 var lane_count := 0
@@ -62,6 +63,10 @@ func _load(path: String) -> void:
 		mesh_kinds[mesh_name] = entry["kind"]
 	if manifest["has_ground"]:
 		ground = _ground_mesh()
+	for structure: Dictionary in manifest["structures"]:
+		solids[structure["mesh"]] = _solid_mesh(structure["mesh"])
+		for gate: Dictionary in structure["gates"]:
+			solids[gate["mesh"]] = _solid_mesh(gate["mesh"])
 	lane_count = int(manifest["lanes"]["count"])
 	lane_samples = int(manifest["lanes"]["samples"])
 	lanes_position = _texture(_bytes("lanes_position"), lane_samples, lane_count)
@@ -109,6 +114,17 @@ func _ground_mesh() -> ArrayMesh:
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	return mesh
+
+
+## Loose triangles, given flat normals.
+func _solid_mesh(mesh_name: String) -> ArrayMesh:
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	surface.set_smooth_group(-1)
+	for vertex in _bytes(mesh_name + "/position").to_vector3_array():
+		surface.add_vertex(vertex)
+	surface.generate_normals()
+	return surface.commit()
 
 
 ## Fractional row of the results at a model time [s]. Steady profiles are never blended.
