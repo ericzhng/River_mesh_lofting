@@ -51,6 +51,9 @@ void process() {
 	float fade = wet ? sin(3.14159 * clamp(CUSTOM.z / CUSTOM.w, 0.0, 1.0)) : 0.0;
 	COLOR = vec4(1.0, 1.0, 1.0, fade);
 	TRANSFORM = mat4(1.0);
+	vec2 way = texelFetch(lanes_position, ivec2(i + 1, lane), 0).xz - texelFetch(lanes_position, ivec2(i, lane), 0).xz;
+	way = normalize(way + vec2(1e-9, 0.0)) * speed;
+	TRANSFORM[0].xyz = vec3(way.x, 0.0, way.y); // the velocity, which the streak follows
 	TRANSFORM[3].xyz = vec3(p.x, a.x + 0.03, p.z);
 	if (!wet) {
 		CUSTOM.z += step_seconds * 4.0 + 0.02; // move dry tracers elsewhere soon

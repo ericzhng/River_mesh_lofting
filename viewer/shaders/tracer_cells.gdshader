@@ -68,5 +68,6 @@ void process() {
 		fade = 0.0;
 	}
 	COLOR = vec4(1.0, 1.0, 1.0, fade);
+	TRANSFORM[0].xyz = wet ? vec3(a.y, 0.0, a.z) : vec3(0.0); // the velocity, which the streak follows
 	TRANSFORM[3].xyz = vec3(p.x, a.x + 0.03, p.y);
 }
