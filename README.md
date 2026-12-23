@@ -41,7 +41,7 @@ Compute an unsteady or steady plan in HEC-RAS, then:
 | `--ds`, `--dn` | Mesh spacing along and across a 1D river [m]; chosen from the channel width by default |
 | `--interp pchip` | Smoother bed between sections; default is linear, like HEC-RAS |
 | `--compare` | A second computed plan of the same river, for before-and-after studies: adds a "water level change" colour mode (its level minus this plan's) and its level in the section panel. A plan of the same project is labelled with its short ID |
-| `--terrain` | Terrain raster (`.tif` or `.vrt`, such as the one HEC-RAS uses) for the ground beside the channel and inside 2D cells, in the project's coordinates and units |
+| `--terrain` | Terrain raster (`.tif` or `.vrt`, such as the one HEC-RAS uses) for the ground beside the channel and inside 2D cells, in the project's coordinates and units. A HEC-RAS terrain `.vrt` of several rasters is read in HEC-RAS's order of priority, taken from the `.hdf` beside it. The viewer notes a terrain that differs from the ground the 2D mesh was made on |
 | `--apron` | Width of the ground drawn beyond the sections [m]; `0` for none |
 | `--image` | Aerial photo to lay over the land: a north-up GeoTIFF or VRT (or an image with a world file) with 8-bit colour, in the project's coordinates. Stored with up to 8,192 pixels a side |
 
@@ -167,7 +167,7 @@ The tests use trimmed HEC-RAS results in `baker/tests/data/`. Some run the viewe
 | 2D water level and depth | HEC-RAS cell results: it decides which cells are wet. Between cells the level is interpolated from the wet neighbours. Stored as 16-bit numbers, within 1 mm over a range of 100 m |
 | 2D velocity | One vector per cell, fitted to the HEC-RAS velocities normal to its faces |
 | Ground inside 2D cells | The terrain raster if one is given (`--terrain`), so the shoreline is as detailed as the raster (read at up to 4,096 points a side); otherwise flat between the cell corners and a centre estimated from them and the cell's lowest point |
-| Ground beyond the sections | The terrain raster if one is given, eased into the bank heights next to the channel and thinned where it is flat (within a few centimetres, more on very rough ground); otherwise decoration only |
+| Ground beyond the sections | The terrain raster if one is given, eased into the bank heights next to the channel and thinned where it is flat. It has at most 300,000 points: within a few centimetres on small models, within 0.7 m at 99 % of places on a 27 km valley. It is only the picture of the land; which places are wet comes from the finer ground above. Without a terrain it is decoration only |
 | The cut ends of the land | The land ends straight along the first and last cross-section of the river, short of other channels. The face of water there shows the level and bed at that section; the sides and base below are decoration |
 | Aerial photo (`--image`) | Placed by its own map coordinates. Hidden where water stands at the lowest level of the run, because a photo shows water there; not shown on steep faces or in the data colour modes |
 | Water colour and reflections | Decoration: the darker colour of deeper water follows the computed depth, but how clear the water is (`M`) is your choice, not a sediment result |
@@ -183,5 +183,5 @@ The tests use trimmed HEC-RAS results in `baker/tests/data/`. Some run the viewe
 - In the data views, water shallower than 3 cm fades into the ground, so a thin sheet on a floodplain shows between its band's colour and grey.
 - Ray-traced reflections have been run on one graphics card, an RTX 3080.
 - Tested with HEC-RAS 7.0.2 results.
-- At most 16,384 cross-sections and 16,384 time steps (longer runs are thinned; large 2D meshes are thinned sooner). A 2D area is limited to 2 million mesh vertices, about a million cells; speed and memory have been checked up to 100,000 cells.
+- At most 16,384 cross-sections and 16,384 time steps (longer runs are thinned; large 2D meshes are thinned sooner). A 2D area is limited to 2 million mesh vertices, about a million cells; speed and memory have been checked up to 100,000 cells. Baking a real run of 87,000 cells and 865 output times takes about a minute and 2.2 GB of memory; only every second time is kept.
 - If map coordinates do not agree with section widths or reach lengths, reaches are drawn straight from their lengths and the viewer says so.

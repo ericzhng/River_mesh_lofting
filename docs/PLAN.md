@@ -85,8 +85,9 @@ JSON manifest plus float32, int32 and uint16 arrays; its format number is 3.
 
 ### 6. Terrain, structures and comparison
 - `terrain.py`, `apron.py`: ground from a GeoTIFF or VRT, eased into the bank heights. A point stays
-  only where the ground bends by more than 2 cm (at most 300,000 points); under 2D areas the ground is
-  sunk by the same amount, so it does not show through the water.
+  only where the ground bends by more than 2 cm (at most 300,000 points, with the base spacing wider on
+  much land); under 2D areas the ground is sunk a little (at most 8 cm), so it does not show through the
+  water. The rasters of a HEC-RAS terrain are read in the order of priority its `.hdf` gives.
 - `photo.py`: the part of an aerial photo that covers the model, compressed to DXT1 with its mipmaps
   while baking (the exported app cannot compress textures), and a mask that hides it where water stands
   at the lowest level of the run.
@@ -165,6 +166,28 @@ screen-space reflections: far reflections under a bridge are smoother, elsewhere
 apart. Three faults appeared on merging and are fixed: a ragged waterline, arrows cut in half by the
 water's depth, and a stair-stepped far shore when traced at half resolution.
 
+## What real data showed
+
+Tried on 2026-12-23 with two of HEC-RAS 7.0.2's example projects, computed here, with their surveyed
+terrain and USGS NAIP aerial photos: Muncie (White River, a 1D river with a 2D area of 5,391 cells) and
+Bald Eagle Creek (a dam break, 87,039 cells, 865 output times, 27 × 17 km). Made-up data had shown none
+of the faults, all now fixed:
+
+- HEC-RAS's way of writing a projection was taken for a different projection.
+- A HEC-RAS terrain `.vrt` of two rasters was read upside down in priority, so the coarse one covered
+  the survey and much of the water did not show.
+- The ground of much land had holes, so triangles ran over the water from hill to hill.
+- A hook of land stood beyond the cut at the ends of the river.
+- A large model seen whole was washed out by the haze.
+- Baking the large run took 6.6 GB of memory (now 2.2 GB).
+
+Speed on an RTX 3080 at 2560×1440, High: Muncie 167 frames per second (150 with ray tracing), Bald
+Eagle 225 (198), opened in under 4 s. Low quality at 1080p takes 1.3 ms per frame on Bald Eagle and
+2.0 ms on Muncie, above the 1.5 ms aimed at.
+
+The 139 plans of the author's HEC-RAS validation set bake and match their reference values: levels
+within 0.04 mm, flows exactly.
+
 ## Limits
 
 Geometry and physics:
@@ -186,8 +209,7 @@ Testing:
 - The GitHub workflow has not run yet, and nothing has been tried on Linux or macOS.
 - Multi-profile steady plans were tested on altered copies of real results. Plan comparison was checked
   on real pairs of plans of small models (up to 6,000 cells): changes match HEC-RAS within 0.01 mm.
-- Terrain and aerial photo have been tried on made-up ones and small validation rasters, not a
-  surveyed terrain or a photo of a real river.
+- Real terrain and aerial photos have been tried on the two example rivers above only.
 - Without ray tracing, water reflections show only what is in the picture: a bank outside it, or hidden
   behind something, is mirrored as sky.
 - In low views, ripples break the edge between a reflected bank or wall and the sky into specks.
@@ -215,7 +237,7 @@ To check on real data:
 - [ ] Push and see the GitHub workflow pass.
 - [x] A real pair of plans to compare.
 - [ ] A real steady plan with several profiles.
-- [ ] A large 2D or coupled model with surveyed terrain, including frame rate.
+- [x] A large 2D or coupled model with surveyed terrain, including frame rate.
 
 Housekeeping:
 - [x] Fix the older lines that fail `mypy --strict`.
