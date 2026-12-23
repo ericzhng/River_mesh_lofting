@@ -75,17 +75,21 @@ func set_mode(next: Mode) -> void:
 	_apply()
 
 
-## Move to the plan position picked on the overview map.
+## Move to the plan position picked on the overview map: bird view centres on it, else stand there.
 func jump_to(x: float, z: float) -> void:
+	var ground: Variant = _ground_at(x, z)
 	if mode == Mode.BIRD:
 		target.x = x
 		target.z = z
+		if ground != null:
+			target.y = ground
 		distance = minf(distance, maxf(_bounds.size.x, _bounds.size.z) / 4.0)
 	else:
 		eye.x = x
 		eye.z = z
 		if mode == Mode.FLY:
-			eye.y = maxf(eye.y, (_bounds.position.y + 30.0) * exaggeration)
+			var floor_: float = _bounds.position.y if ground == null else ground
+			eye.y = maxf(eye.y, (floor_ + 30.0) * exaggeration)
 	_apply()
 
 
@@ -97,8 +101,10 @@ func place(position_: Vector3, heading_deg: float, pitch_deg: float) -> void:
 	_apply()
 
 
+## Where the overview map puts the arrow: the middle of a bird view, else where the viewer is.
 func plan_position() -> Vector2:
-	return Vector2(camera.position.x, camera.position.z)
+	var at := target if mode == Mode.BIRD else eye
+	return Vector2(at.x, at.z)
 
 
 ## Scene point under a screen position, or null where the ray misses the model.
@@ -278,12 +284,17 @@ func _process(delta: float) -> void:
 func _physics_process(_delta: float) -> void:
 	if mode != Mode.WALK:
 		return
-	var top := _bounds.end.y + 500.0
+	var ground: Variant = _ground_at(eye.x, eye.z)
+	if ground != null:
+		eye.y = float(ground) * exaggeration + EYE_HEIGHT
+
+
+## Elevation of the model at a plan position, before exaggeration, or null off the model.
+func _ground_at(x: float, z: float) -> Variant:
 	var query := PhysicsRayQueryParameters3D.create(
-			Vector3(eye.x, top, eye.z), Vector3(eye.x, _bounds.position.y - 500.0, eye.z))
+			Vector3(x, _bounds.end.y + 500.0, z), Vector3(x, _bounds.position.y - 500.0, z))
 	var hit := get_world_3d().direct_space_state.intersect_ray(query)
-	if not hit.is_empty():
-		eye.y = float(hit["position"].y) * exaggeration + EYE_HEIGHT
+	return null if hit.is_empty() else hit["position"].y
 
 
 func _apply() -> void:

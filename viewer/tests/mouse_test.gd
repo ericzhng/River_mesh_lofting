@@ -2,7 +2,7 @@ extends SceneTree
 ## Drive the viewer with mouse events: godot --headless --script res://tests/mouse_test.gd -- file
 
 const NEAR := 2.0  # [px]
-const CHECKS := 27  # a script error skips checks without failing, so count them
+const CHECKS := 35  # a script error skips checks without failing, so count them
 
 var _main: Node
 var _rig: CameraRig
@@ -29,6 +29,7 @@ func _run() -> void:
 	_main._set_exaggeration(1.0)
 	_flight()
 	_walking()
+	_overview_map()
 	var passed := _failures == 0 and _checks == CHECKS
 	print("MOUSE ok" if passed else "MOUSE %d failures in %d of %d checks" % [_failures, _checks, CHECKS])
 	quit(0 if passed else 1)
@@ -120,6 +121,27 @@ func _walking() -> void:
 	eye = _rig.eye
 	_wheel(at, MOUSE_BUTTON_WHEEL_UP, 1)
 	_check(_rig.eye.distance_to(eye) > 0.01 and is_equal_approx(_rig.eye.y, eye.y), "walking zoom is level")
+
+
+## A click on the overview map takes the arrow, and the view, to that spot.
+func _overview_map() -> void:
+	var centre := Vector2(root.get_visible_rect().size) / 2.0
+	var map: MapView = _main.hud.map
+	var line: Array = _main.package.manifest["reaches"][0]["centerline"]
+	for mode: CameraRig.Mode in [CameraRig.Mode.BIRD, CameraRig.Mode.FLY, CameraRig.Mode.WALK]:
+		_aim()
+		_rig.set_mode(mode)
+		for part: int in [5, 1]:  # two places along the first reach
+			var spot: Array = line[line.size() * part / 6]
+			var pixel := map.global_position + map._to_map(Vector2(spot[0], spot[1]))
+			_drag(pixel, Vector2.ZERO, MOUSE_BUTTON_LEFT)
+			var arrow := map.global_position + map._to_map(_rig.plan_position())
+			_check(arrow.distance_to(pixel) < NEAR, "%s: the arrow goes to the click" % CameraRig.NAMES[mode])
+			if mode != CameraRig.Mode.BIRD:
+				continue
+			var ground: Variant = _rig._ground_at(spot[0], spot[1])
+			var at := Vector2.INF if ground == null else _on_screen(Vector3(spot[0], ground, spot[1]))
+			_check(at.distance_to(centre) < NEAR, "the view is centred on the clicked spot")
 
 
 func _pan_keeps_hold(

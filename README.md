@@ -58,7 +58,7 @@ godot --path viewer -- path\to\model.river
 | Wheel | Zoom toward the cursor. In flight or walking, while a button is held: speed |
 | Left click on a cross-section | Profile, water level, flow, velocity, hydrographs |
 | `W` `A` `S` `D`, `Q` `E`, Shift | Move, down and up, faster |
-| Click the overview map | Jump there |
+| Click the overview map | Jump there. The arrow marks the middle of a bird view, or where you stand |
 | Space, `,` `.` | Play or pause, hydrograph speed |
 | `[` `]` | Speed of ripples and tracers |
 | `C` | Colour: realistic, depth, velocity, water surface |
