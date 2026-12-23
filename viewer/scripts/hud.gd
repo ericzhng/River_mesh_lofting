@@ -10,10 +10,11 @@ const HELP := """left-drag rotate    right-drag or Shift-drag pan    wheel zoom 
 1 bird   2 fly   3 walk    W A S D move    Q E down/up    Shift faster    wheel while dragging: fly speed
 Space play/pause    , . hydrograph speed    [ ] ripple speed    - = vertical exaggeration
 C colour mode    X cross-sections and cells    T tracers    G ground    R reset view    O open    H help
-L quality    ; ' turn the sun (with Shift: lower, higher)"""
+L quality    M water clear to muddy    ; ' turn the sun (with Shift: lower, higher)"""
 
 var units := Units.new()
 var quality := ""  # name of the quality level in use
+var water := ""  # name of the water setting in use
 var info := Label.new()
 var help := Label.new()
 var map := MapView.new()
@@ -147,8 +148,9 @@ func update(rig: CameraRig, color_mode: int) -> void:
 		speed_text = "%s profiles per second" % _playback.speed
 	var lines := [
 		"%s   ·   %s" % [_package.manifest["name"], CameraRig.NAMES[rig.mode]],
-		"%s   ripples and tracers ×%.2f   %s%s quality" % [speed_text, _playback.flow_speed,
-				"%d fps   " % Engine.get_frames_per_second() if _playback.playing else "", quality],
+		"%s   ripples and tracers ×%.2f   %s%s quality%s" % [speed_text, _playback.flow_speed,
+				"%d fps   " % Engine.get_frames_per_second() if _playback.playing else "", quality,
+				"" if water == "natural" else "   %s water" % water],
 	]
 	if rig.exaggeration != 1.0:
 		lines.append("VERTICAL EXAGGERATION ×%.1f" % rig.exaggeration)

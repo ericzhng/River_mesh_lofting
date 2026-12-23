@@ -16,6 +16,8 @@ uniform float max_depth = 3.0;
 uniform float max_velocity = 2.0;
 uniform float stage_low = 0.0;
 uniform float stage_high = 1.0;
+uniform vec3 face_top : source_color = vec3(0.09, 0.27, 0.31);
+uniform vec3 face_bottom : source_color = vec3(0.012, 0.075, 0.095);
 
 varying float v_stage;
 varying float v_height; // of this point [m]
@@ -49,7 +51,7 @@ void fragment() {
 	float under = max(v_stage - v_height, 0.0);
 	if (color_mode == 0) {
 		// Clearer near the surface, dark towards the bed, with a pale line at the water's surface.
-		vec3 color = mix(vec3(0.09, 0.27, 0.31), vec3(0.012, 0.075, 0.095), 1.0 - exp(-under * 0.6));
+		vec3 color = mix(face_top, face_bottom, 1.0 - exp(-under * 0.6));
 		float line = 1.0 - smoothstep(0.0, max(fwidth(v_height) * 1.5, 0.02), under);
 		ALBEDO = mix(color, vec3(0.5, 0.65, 0.7), line);
 		ALPHA = mix(0.72, 0.92, 1.0 - exp(-under * 0.6));

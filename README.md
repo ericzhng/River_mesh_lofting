@@ -65,6 +65,7 @@ godot --path viewer -- path\to\model.river
 | Click the overview map | Jump there. The arrow marks the middle of a bird view, or where you stand |
 | Space, `,` `.` | Play or pause, hydrograph speed |
 | `[` `]` | Speed of ripples and tracers |
+| `M` | Water: clear, natural, silty, muddy |
 | `C` | Colour: realistic, depth, velocity, water surface, and water level change when baked with `--compare` |
 | `X` `T` `G` | Cross-sections and cell outlines, tracers, ground |
 | `-` `=` | Vertical exaggeration (1 = true scale) |
@@ -72,11 +73,11 @@ godot --path viewer -- path\to\model.river
 | `;` `'` | Turn the sun; with Shift, lower and higher |
 | `R`, `O`, `H` | Reset view, open, help |
 
-The viewer picks a quality level from the graphics card: low for integrated graphics (lower 3D resolution, no corner shading), high for cards with ray tracing, medium otherwise. The level and the sun are remembered. In the colour modes the light has no effect on the water: it shows exactly the colours of the legend.
+The viewer picks a quality level from the graphics card: low for integrated graphics (lower 3D resolution, no corner shading, water that mirrors the sky alone), high for cards with ray tracing, medium otherwise. At medium and high the water also mirrors the banks and structures that are in the picture. The level, the water and the sun are remembered. In the colour modes the light has no effect on the water: it shows exactly the colours of the legend.
 
-The hydrograph plays fast (the HUD shows the factor) while ripples and tracers move at true speed.
+The hydrograph plays fast (the HUD shows the factor) while ripples and tracers move at true speed. Tracers are drawn as short streaks along the flow, longer where the water is faster.
 
-For scripted pictures and timing, after `--`: `--shot out.png`, `--time <seconds>`, `--look x,z,distance,heading,pitch`, `--cam x,y,z,heading,pitch`, `--mode bird|fly|walk`, `--color 0..4`, `--probe <section>`, `--cell <number>`, `--overlay`, `--exaggeration <n>`, `--ground 0`, `--tracers 0`, `--hud 0`, `--quality low|medium|high`, `--sun <heading>,<height>` [deg], `--size <width>x<height>` (default 1920x1080), and `--bench <frames>`, which prints frames per second, graphics time per frame, load time and memory.
+For scripted pictures and timing, after `--`: `--shot out.png`, `--time <seconds>`, `--look x,z,distance,heading,pitch`, `--cam x,y,z,heading,pitch`, `--mode bird|fly|walk`, `--color 0..4`, `--probe <section>`, `--cell <number>`, `--overlay`, `--exaggeration <n>`, `--ground 0`, `--tracers 0`, `--hud 0`, `--quality low|medium|high`, `--sun <heading>,<height>` [deg], `--water clear|natural|silty|muddy`, `--size <width>x<height>` (default 1920x1080), and `--bench <frames>`, which prints frames per second, graphics time per frame, load time and memory.
 
 ## Demo
 
@@ -140,6 +141,8 @@ The tests use trimmed HEC-RAS results in `baker/tests/data/`. Some run the viewe
 | Ground beyond the sections | The terrain raster if one is given, eased into the bank heights next to the channel and thinned where it is flat (within a few centimetres, more on very rough ground); otherwise decoration only |
 | The cut ends of the land | The land ends straight along the first and last cross-section of the river, short of other channels. The face of water there shows the level and bed at that section; the sides and base below are decoration |
 | Aerial photo (`--image`) | Placed by its own map coordinates. Hidden where water stands at the lowest level of the run, because a photo shows water there; not shown on steep faces or in the data colour modes |
+| Water colour and reflections | Decoration: the darker colour of deeper water follows the computed depth, but how clear the water is (`M`) is your choice, not a sediment result |
+| Foam | Estimated, for the look only: where the Froude number passes about 0.75, and below weirs and gates, longer the more the computed water level drops across them. Below an embankment with only culverts it starts at the barrel outlets |
 | Grass, mud, gravel, rock and concrete | Decoration, chosen by slope and Manning's n: not a record of what covers the ground ([texture sources](viewer/textures/SOURCES.md)) |
 
 ## Limits

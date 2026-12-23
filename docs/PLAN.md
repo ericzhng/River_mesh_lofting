@@ -65,6 +65,12 @@ JSON manifest plus float32, int32 and uint16 arrays; its format number is 3.
 - Depth is evaluated per pixel, which gives a true shoreline within the HEC-RAS wet limits.
 - Speed across a channel is `phi * depth^(2/3) / n`, with `phi` set so the section carries the
   HEC-RAS flow.
+- The water's colour comes from the length of the light's path through it. Ripples and foam come
+  from one texture made when the viewer starts. Reflections search the depth image along the
+  mirrored view (`reflections.gdshaderinc`) and go into `RADIANCE`, so another way of finding them
+  can replace this part alone.
+- The package gives each inline structure the line where water leaves it, with the drop and the
+  flow over time; the viewer sizes the foam below it from those.
 
 ### 5. 2D flow areas (`areas.py`)
 - Each cell is a fan of triangles around its centre, sharing corner points with its neighbours. A
@@ -123,9 +129,10 @@ before and after each step.
   100,000 cells, 289 times and terrain (RTX 3080, 2560×1440, High): 228 frames per second, loaded in
   1.3 s. Laptop speed still to be measured.
 - [x] 3. Ground textures, aerial photo (`--image`), no seam at the sections, the land as a block. A
-  made-up 8,192 pixel photo takes about 15 s to bake; low quality takes 1.46 to 1.54 ms per frame on
-  the made-up valley (target 1.5 ms), to be measured again after step 4.
-- [ ] 4. Water: rippled texture, path-length colour, screen-space reflections, foam, streaks.
+  made-up 8,192 pixel photo takes about 15 s to bake.
+- [x] 4. Water: rippled texture, path-length colour, screen-space reflections, foam, streaks. Low
+  quality at 1080p takes at most 1.47 ms per frame on the fixed views (target 1.5 ms); High at
+  2560×1440 runs at 194 frames per second or more, the 100,000-cell model included.
 - [ ] 5. Reading values: one colour table, maximum flood, long profile, arrows, date and time, toolbar.
 - [ ] 6. Saved views, map view, pictures up to 8K with title and scale bar, videos.
 - [ ] 7. Ray tracing trial: ray-traced reflections, kept only if preferred and fast enough.
@@ -152,6 +159,8 @@ Testing:
 - Multi-profile steady plans and plan comparison were tested on altered copies of real results.
 - Terrain and aerial photo have been tried on made-up ones and small validation rasters, not a
   surveyed terrain or a photo of a real river.
+- Water reflections show only what is in the picture: a bank outside it, or hidden behind something,
+  is mirrored as sky.
 
 ## Next
 

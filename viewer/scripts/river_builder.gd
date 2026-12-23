@@ -3,6 +3,7 @@ extends Node3D
 ## Builds the 3D scene of one package. Its Y scale is the vertical exaggeration.
 
 const TRACERS := 12000
+const MAX_FOAMS := 8  # weirs and gates with foam, as many as the water shader takes
 
 var package: RiverPackage
 var water_material := ShaderMaterial.new()
@@ -18,6 +19,7 @@ var _bed_materials := {}  # mesh kind -> ShaderMaterial
 var _land_materials: Array[ShaderMaterial] = []  # beds and ground
 var _face_material := ShaderMaterial.new()  # faces of water where the land is cut
 var _gates: Array[Dictionary] = []  # moving leaves: node, sign, opening series
+var _foams: Array = []  # of weirs and gates: what sizes the foam below them
 
 
 func build(river: RiverPackage) -> void:
@@ -36,6 +38,8 @@ func build(river: RiverPackage) -> void:
 		_set_results(water_material)
 		if not river.comparison.is_empty():
 			water_material.set_shader_parameter("results_c", river.texture_c)
+	for material: ShaderMaterial in [water_material, area_material]:
+		material.set_shader_parameter("ripple_map", WaterLook.texture())
 	_build_water_faces()
 	if not river.areas.is_empty():
 		area_material.set_shader_parameter("cells", true)
@@ -104,6 +108,7 @@ func _build_water_faces() -> void:
 func update(playback: Playback, delta: float) -> void:
 	var frame := package.frame_of(playback.time)
 	_move_gates(frame)
+	_set_foam(frame)
 	for material: ShaderMaterial in [water_material, area_material]:
 		material.set_shader_parameter("frame", frame)
 		material.set_shader_parameter("flow_time", playback.flow_time)
@@ -114,6 +119,26 @@ func update(playback: Playback, delta: float) -> void:
 		material.set_shader_parameter("frame", frame)
 		material.set_shader_parameter("step_seconds",
 				delta * playback.flow_speed if playback.playing else 0.0)
+
+
+## How clear the water is: an index into WaterLook.NAMES.
+func set_water(kind: int) -> void:
+	for material: ShaderMaterial in [water_material, area_material]:
+		material.set_shader_parameter("absorption", WaterLook.ABSORB[kind])
+		material.set_shader_parameter("body_colour", _colour(WaterLook.BODY[kind]))
+	_face_material.set_shader_parameter("face_top", WaterLook.FACE_TOP[kind])
+	_face_material.set_shader_parameter("face_bottom", WaterLook.FACE_BOTTOM[kind])
+
+
+## How finely the water searches the picture for what it mirrors; 0 mirrors the sky alone.
+func set_reflections(steps: int) -> void:
+	for material: ShaderMaterial in [water_material, area_material]:
+		material.set_shader_parameter("reflect_steps", steps)
+
+
+## A source_color uniform takes a colour as shown on screen, which these amounts of light are not.
+func _colour(light: Vector3) -> Color:
+	return Color(light.x, light.y, light.z).linear_to_srgb()
 
 
 func set_color_mode(mode: int) -> void:
@@ -232,10 +257,33 @@ func _build_structures() -> void:
 	var concrete := _solid(Color(0.55, 0.54, 0.5), 0.0, 0.9)
 	var steel := _solid(Color(0.2, 0.24, 0.27), 0.6, 0.45)
 	for structure: Dictionary in package.manifest["structures"]:
+		if structure.has("foam") and _foams.size() < MAX_FOAMS:
+			_foams.append(structure["foam"])
 		_instance(package.solids[structure["mesh"]], concrete)
 		for gate: Dictionary in structure["gates"]:
 			var node := _instance(package.solids[gate["mesh"]], steel)
 			_gates.append({"node": node, "sign": float(gate["sign"]), "opening": gate["opening"]})
+
+
+## Foam below weirs and gates: longer and denser the more the water drops while it flows. An estimate, for
+## the look only.
+func _set_foam(frame: float) -> void:
+	if _foams.is_empty():
+		return
+	var lines := PackedVector4Array()
+	var shapes := PackedVector4Array()
+	var t0 := int(frame)
+	var t1 := mini(t0 + 1, package.n_times - 1)
+	for foam: Dictionary in _foams:
+		var drop := lerpf(foam["drop"][t0], foam["drop"][t1], frame - t0)
+		var flow := lerpf(foam["per_width"][t0], foam["per_width"][t1], frame - t0)
+		var strength := smoothstep(0.1, 0.8, drop) * smoothstep(0.02, 0.4, flow)
+		var line: Array = foam["line"]
+		lines.append(Vector4(line[0], line[1], line[2], line[3]))
+		shapes.append(Vector4(foam["flow"][0], foam["flow"][1], clampf(5.0 * drop, 1.5, 40.0), strength))
+	water_material.set_shader_parameter("foam_count", lines.size())
+	water_material.set_shader_parameter("foam_line", lines)
+	water_material.set_shader_parameter("foam_shape", shapes)
 
 
 func _solid(color: Color, metallic: float, roughness: float) -> StandardMaterial3D:

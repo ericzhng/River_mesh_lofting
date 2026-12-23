@@ -3,6 +3,7 @@ extends Node3D
 ## [--cam x,y,z,heading,pitch] [--look x,z,distance,heading,pitch] [--color 0..4] [--probe n]
 ## [--cell n] [--overlay] [--exaggeration k] [--ground 0] [--tracers 0] [--frames n] [--bench n]
 ## [--size WxH] [--quality low|medium|high] [--sun heading,height] [--hud 0]
+## [--water clear|natural|silty|muddy]
 
 const WARM_UP := 60  # frames drawn before a timing starts
 const REST_AFTER := 30  # frames without a change before drawing stops
@@ -147,6 +148,8 @@ func _show(loaded: RiverPackage) -> void:
 	scenery.fit(bounds)
 	hud.setup(package, playback, rig)
 	_set_color_mode(_color_mode)  # the new water material starts realistic
+	builder.set_water(scenery.water)
+	builder.set_reflections(Scenery.REFLECTIONS[scenery.quality])
 	_load_seconds = (Time.get_ticks_usec() - _read_since) / 1e6
 	_apply_options()
 	_wake()
@@ -207,8 +210,19 @@ func _set_up_picture() -> void:
 	if _options.has("sun"):
 		var v := _numbers(_options["sun"])
 		scenery.turn_sun(v[0] - scenery.sun_heading, v[1] - scenery.sun_height)
+	if _options.has("water"):
+		scenery.water = maxi(WaterLook.NAMES.find(_options["water"]), 0)
 	scenery.apply(get_viewport())
 	hud.quality = Scenery.NAMES[scenery.quality]
+	hud.water = WaterLook.NAMES[scenery.water]
+
+
+func _next_water() -> void:
+	scenery.water = posmod(scenery.water + 1, WaterLook.NAMES.size())
+	scenery.save_settings()
+	hud.water = WaterLook.NAMES[scenery.water]
+	if builder != null:
+		builder.set_water(scenery.water)
 
 
 func _next_quality() -> void:
@@ -216,6 +230,8 @@ func _next_quality() -> void:
 	scenery.apply(get_viewport())
 	scenery.save_settings()
 	hud.quality = Scenery.NAMES[scenery.quality]
+	if builder != null:
+		builder.set_reflections(Scenery.REFLECTIONS[scenery.quality])
 
 
 func _turn_sun(heading: float, height: float) -> void:
@@ -386,6 +402,7 @@ func _key(code: Key) -> void:
 		KEY_EQUAL: _set_exaggeration(rig.exaggeration * 1.5)
 		KEY_C: _set_color_mode(_color_mode + 1)
 		KEY_L: _next_quality()
+		KEY_M: _next_water()
 		KEY_SEMICOLON: _turn_sun(0.0 if Input.is_key_pressed(KEY_SHIFT) else -15.0,
 				-5.0 if Input.is_key_pressed(KEY_SHIFT) else 0.0)
 		KEY_APOSTROPHE: _turn_sun(0.0 if Input.is_key_pressed(KEY_SHIFT) else 15.0,

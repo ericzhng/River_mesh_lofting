@@ -36,7 +36,9 @@ LEGEND = [(0.10, 0.13, 0.55), (0.05, 0.50, 0.80), (0.15, 0.75, 0.35), (0.97, 0.8
 
 
 def _run(*args: str) -> str:
-    command = [str(GODOT), "--path", str(VIEWER), "--", *args, "--quality", "medium"]
+    # Settings the user saved earlier must not change what a test sees; an option given again wins.
+    settings = ["--quality", "medium", "--water", "natural", "--sun", "145,42"]
+    command = [str(GODOT), "--path", str(VIEWER), "--", *settings, *args]
     run = subprocess.run(command, capture_output=True, text=True, timeout=120, check=False)
     return run.stdout + run.stderr
 
@@ -156,3 +158,56 @@ def test_photo_shows_on_the_land_but_not_in_a_map_view(tmp_path: Path) -> None:
         red, green, blue = np.moveaxis(_picture(shot), -1, 0)
         shares.append(float(((red - green > 40) & (blue - green > 40)).mean()))
     assert shares[0] > 0.1 and shares[1] < 0.001, shares
+
+
+def _weir_picture(tmp_path: Path, look: str, *args: str) -> np.ndarray:
+    """A picture of the flume with the weir while water pours over it, without tracers."""
+    model, scene = load("u07_weir")
+    baked = package.write(copy.deepcopy(model), scene, tmp_path / "u07.river")
+    shot = tmp_path / "shot.png"
+    output = _run(str(baked), "--shot", str(shot), "--frames", "20", "--size", "640x360", "--hud", "0",
+                  "--tracers", "0", "--time", str(model.results.time_s[13]), "--look", look, *args)  # fmt: skip
+    assert shot.is_file(), output
+    assert not [line for line in output.splitlines() if "ERROR" in line], output
+    return _picture(shot)
+
+
+@needs_window
+def test_water_foams_below_a_weir(tmp_path: Path) -> None:
+    pixels = _weir_picture(tmp_path, "60,0,60,0,-89")  # the weir's downstream face is at column 293
+    below = pixels[158:202, 296:308].mean()
+    above = pixels[158:202, 240:260].mean()
+    assert below > above + 60.0, (below, above)
+
+
+@needs_window
+def test_water_goes_from_clear_to_muddy(tmp_path: Path) -> None:
+    def colour(water: str) -> np.ndarray:
+        pixels = _weir_picture(tmp_path, "20,0,60,0,-89", "--water", water)
+        return np.asarray(pixels[158:202, 40:200].mean(axis=(0, 1)))
+
+    clear, muddy = colour("clear"), colour("muddy")
+    assert clear[2] > clear[0] + 30.0, clear  # blue over red
+    assert muddy[0] > muddy[2] + 20.0, muddy  # red over blue
+
+
+@needs_window
+def test_water_mirrors_a_bridge_above_low_quality(tmp_path: Path) -> None:
+    model, scene = load("u12_bridge")
+    baked = package.write(copy.deepcopy(model), scene, tmp_path / "u12.river")
+
+    def view(quality: str) -> np.ndarray:
+        shot = tmp_path / f"{quality}.png"
+        output = _run(str(baked), "--shot", str(shot), "--frames", "20", "--size", "640x360", "--hud", "0",
+                      "--tracers", "0", "--time", str(model.results.time_s[34]), "--look", "55,0,35,-90,-14",
+                      "--quality", quality)  # fmt: skip
+        assert shot.is_file() and "ERROR" not in output, output
+        return _picture(shot)
+
+    sky, scenery = view("low"), view("medium")
+    # Below the deck the water shows the concrete, not the blue of the sky.
+    below_deck = (slice(240, 290), slice(180, 240))
+    assert sky[below_deck][..., 2].mean() > scenery[below_deck][..., 2].mean() + 10.0
+    # Open water mirrors the sky at both levels.
+    ahead = (slice(300, 340), slice(290, 350))
+    np.testing.assert_allclose(sky[ahead].mean(axis=(0, 1)), scenery[ahead].mean(axis=(0, 1)), atol=5.0)
