@@ -49,6 +49,7 @@ def free_ends(model: Model, reaches: list[Strip], width: float, areas: shapely.G
         The ends to cut. An end whose cut would still remove some channel or area stays round.
     """
     footprints = [footprint([strip]) for strip in reaches]
+    land = shapely.buffer(shapely.union_all([areas, *footprints]), width)
     ends = []
     for k, (reach, strip) in enumerate(zip(model.reaches, reaches, strict=True)):
         others = shapely.union_all([areas, *footprints[:k], *footprints[k + 1 :]])
@@ -57,7 +58,7 @@ def free_ends(model: Model, reaches: list[Strip], width: float, areas: shapely.G
                 continue
             line = strip.xy[row]
             inner = strip.xy[1 if row == 0 else -2]
-            cap = _cap(line, line.mean(axis=0) - inner.mean(axis=0), 1.5 * width)
+            cap = _cap(line, line.mean(axis=0) - inner.mean(axis=0), 1.5 * width, land)
             if shapely.intersects(cap, others):
                 across = shapely.LineString(line)
                 cap = shapely.difference(cap, shapely.buffer(others, min(width, 0.5 * across.distance(others))))
@@ -70,18 +71,34 @@ def free_ends(model: Model, reaches: list[Strip], width: float, areas: shapely.G
     return ends
 
 
-def _cap(line: np.ndarray, outward: np.ndarray, reach: float) -> shapely.Geometry:
-    """The area beyond a section line (K, 2), which is carried on straight for ``reach`` at both ends."""
+def _cap(line: np.ndarray, outward: np.ndarray, reach: float, land: shapely.Geometry) -> shapely.Geometry:
+    """The area beyond a section line (K, 2), which is carried on straight at both ends.
+
+    It is carried on for ``reach``, or farther where the land goes on: a cut that stopped inside the land
+    would leave a hook of it standing beyond its corner.
+    """
     chord = line[-1] - line[0]
     chord = chord / max(float(np.linalg.norm(chord)), 1e-9)
     normal = np.array([-chord[1], chord[0]])
     if normal @ outward < 0:
         normal = -normal
-    ends = np.array([line[0] - reach * chord, line[-1] + reach * chord])
+    before = max(reach, _run(line[0], -chord, land) + 1.0)
+    after = max(reach, _run(line[-1], chord, land) + 1.0)
+    ends = np.array([line[0] - before * chord, line[-1] + after * chord])
     along = np.concatenate([ends[:1], line, ends[1:]])
     # Far enough to take all that bulges beyond a bent section.
-    far = reach + float(np.ptp(along @ normal))
+    far = max(before, after) + float(np.ptp(along @ normal))
     return shapely.make_valid(shapely.Polygon(np.concatenate([along, ends[::-1] + far * normal])))
+
+
+def _run(start: np.ndarray, heading: np.ndarray, land: shapely.Geometry) -> float:
+    """How far a straight line from ``start`` along the unit vector ``heading`` stays on the land."""
+    x0, y0, x1, y1 = land.bounds
+    ray = shapely.LineString([start, start + float(np.hypot(x1 - x0, y1 - y0)) * heading])
+    for part in shapely.get_parts(shapely.intersection(ray, land)):
+        if part.distance(shapely.Point(start)) < ON_EDGE:
+            return float(part.length)
+    return 0.0
 
 
 def rim(points: np.ndarray, tri: np.ndarray, channel: shapely.Geometry) -> np.ndarray:
