@@ -12,3 +12,6 @@ window/size/mode=2
 
 [rendering]
 anti_aliasing/quality/msaa_3d=2
+anti_aliasing/quality/use_debanding=true
+lights_and_shadows/contact_shadow/enabled=true
+lights_and_shadows/multi_bounce_occlusion/enabled=true

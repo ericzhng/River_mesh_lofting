@@ -2,7 +2,7 @@ extends Node3D
 ## River Viewer. Usage: viewer -- [model.river] [--shot out.png] [--time s] [--mode bird|fly|walk]
 ## [--cam x,y,z,heading,pitch] [--look x,z,distance,heading,pitch] [--color 0..4] [--probe n]
 ## [--cell n] [--overlay] [--exaggeration k] [--ground 0] [--tracers 0] [--frames n] [--bench n]
-## [--size WxH]
+## [--size WxH] [--quality low|medium|high] [--sun heading,height] [--hud 0]
 
 const WARM_UP := 60  # frames drawn before a timing starts
 
@@ -11,6 +11,7 @@ var playback := Playback.new()
 var builder: RiverBuilder
 var rig := CameraRig.new()
 var hud := Hud.new()
+var scenery := Scenery.new()
 
 var _color_mode := 0
 var _options := {}
@@ -18,7 +19,6 @@ var _frame := 0
 var _bench_start := 0
 var _render_ms := {"gpu": 0.0, "cpu": 0.0}  # summed over the timed frames
 var _load_seconds := 0.0
-var _sun := DirectionalLight3D.new()
 var _dialog := FileDialog.new()
 var _quit := ConfirmationDialog.new()
 
@@ -29,9 +29,10 @@ func _ready() -> void:
 	for argument in OS.get_cmdline_args():
 		if argument.ends_with(".river") and not _options.has("file"):
 			_options["file"] = argument
-	_build_environment()
+	add_child(scenery)
 	add_child(rig)
 	add_child(hud)
+	_set_up_picture()
 	rig.clicked.connect(_on_clicked)
 	hud.open_requested.connect(func() -> void: _dialog.popup_centered_ratio(0.6))
 	hud.map_picked.connect(func(x: float, z: float) -> void: rig.jump_to(x, z))
@@ -103,7 +104,7 @@ func open(path: String) -> void:
 	var bounds := builder._bounds()
 	rig.exaggeration = 1.0
 	rig.frame_model(bounds)
-	_sun.directional_shadow_max_distance = clampf(bounds.size.length(), 200.0, 2000.0)
+	scenery.fit(bounds)
 	hud.setup(package, playback, rig)
 	_set_color_mode(_color_mode)  # the new water material starts realistic
 	_load_seconds = (Time.get_ticks_usec() - started) / 1e6
@@ -151,31 +152,34 @@ func _apply_options() -> void:
 		builder.ground_node.visible = false
 	if _options.get("tracers", "1") == "0":
 		builder.tracers.visible = false
+	if _options.get("hud", "1") == "0":
+		hud.visible = false
 
 
-func _build_environment() -> void:
-	var sky := Sky.new()
-	var sky_material := ProceduralSkyMaterial.new()
-	sky_material.sky_top_color = Color(0.22, 0.42, 0.72)
-	sky_material.sky_horizon_color = Color(0.68, 0.76, 0.84)
-	sky_material.ground_horizon_color = Color(0.68, 0.76, 0.84)
-	sky_material.ground_bottom_color = Color(0.25, 0.27, 0.22)
-	sky.sky_material = sky_material
-	var environment := Environment.new()
-	environment.background_mode = Environment.BG_SKY
-	environment.sky = sky
-	# Sky light alone turns shaded walls blue, which reads as water.
-	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	environment.ambient_light_color = Color(0.72, 0.71, 0.68)
-	environment.ambient_light_energy = 0.7
-	environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	var world := WorldEnvironment.new()
-	world.environment = environment
-	add_child(world)
-	_sun.rotation_degrees = Vector3(-42.0, 35.0, 0.0)
-	_sun.light_energy = 1.2
-	_sun.shadow_enabled = true
-	add_child(_sun)
+## Quality level and sun: as last chosen, unless a scripted run or the command line says otherwise.
+func _set_up_picture() -> void:
+	scenery.quality = Scenery.for_this_computer()
+	if not (_options.has("shot") or _options.has("bench")):
+		scenery.load_settings()
+	if _options.has("quality"):
+		scenery.quality = maxi(Scenery.NAMES.find(_options["quality"]), 0) as Scenery.Quality
+	if _options.has("sun"):
+		var v := _numbers(_options["sun"])
+		scenery.turn_sun(v[0] - scenery.sun_heading, v[1] - scenery.sun_height)
+	scenery.apply(get_viewport())
+	hud.quality = Scenery.NAMES[scenery.quality]
+
+
+func _next_quality() -> void:
+	scenery.quality = posmod(scenery.quality + 1, Scenery.NAMES.size()) as Scenery.Quality
+	scenery.apply(get_viewport())
+	scenery.save_settings()
+	hud.quality = Scenery.NAMES[scenery.quality]
+
+
+func _turn_sun(heading: float, height: float) -> void:
+	scenery.turn_sun(heading, height)
+	scenery.save_settings()
 
 
 func _set_color_mode(mode: int) -> void:
@@ -183,6 +187,7 @@ func _set_color_mode(mode: int) -> void:
 	var modes := Hud.COLOR_MODES.size() - (1 if package.comparison.is_empty() else 0)
 	_color_mode = posmod(mode, modes)
 	builder.set_color_mode(_color_mode)
+	scenery.set_map(_color_mode > 0)
 
 
 func _set_exaggeration(value: float) -> void:
@@ -196,6 +201,7 @@ func _process(delta: float) -> void:
 	var step := 1.0 / 60.0 if _options.has("shot") else delta
 	playback.advance(step)
 	builder.update(playback, step)
+	scenery.focus(rig.viewing_distance())
 	hud.update(rig, _color_mode)
 	_frame += 1
 	if _options.has("at") and _frame == 30:
@@ -300,6 +306,11 @@ func _key(code: Key) -> void:
 		KEY_MINUS: _set_exaggeration(rig.exaggeration / 1.5)
 		KEY_EQUAL: _set_exaggeration(rig.exaggeration * 1.5)
 		KEY_C: _set_color_mode(_color_mode + 1)
+		KEY_L: _next_quality()
+		KEY_SEMICOLON: _turn_sun(0.0 if Input.is_key_pressed(KEY_SHIFT) else -15.0,
+				-5.0 if Input.is_key_pressed(KEY_SHIFT) else 0.0)
+		KEY_APOSTROPHE: _turn_sun(0.0 if Input.is_key_pressed(KEY_SHIFT) else 15.0,
+				5.0 if Input.is_key_pressed(KEY_SHIFT) else 0.0)
 		KEY_X: builder.set_overlay(not builder.overlay.visible)
 		KEY_T: builder.tracers.visible = not builder.tracers.visible
 		KEY_G:

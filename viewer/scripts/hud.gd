@@ -9,9 +9,11 @@ const COLOR_MODES := ["realistic", "depth", "velocity", "water surface", "water 
 const HELP := """left-drag rotate    right-drag or Shift-drag pan    wheel zoom    click a cross-section or 2D cell for details
 1 bird   2 fly   3 walk    W A S D move    Q E down/up    Shift faster    wheel while dragging: fly speed
 Space play/pause    , . hydrograph speed    [ ] ripple speed    - = vertical exaggeration
-C colour mode    X cross-sections and cells    T tracers    G ground    R reset view    O open    H help"""
+C colour mode    X cross-sections and cells    T tracers    G ground    R reset view    O open    H help
+L quality    ; ' turn the sun (with Shift: lower, higher)"""
 
 var units := Units.new()
+var quality := ""  # name of the quality level in use
 var info := Label.new()
 var help := Label.new()
 var map := MapView.new()
@@ -38,7 +40,7 @@ func _ready() -> void:
 		root.add_child(label)
 	info.position = Vector2(14, 10)
 	help.text = HELP
-	_anchor(help, Vector2(0, 1), Rect2(14, -140, 800, 86))
+	_anchor(help, Vector2(0, 1), Rect2(14, -162, 800, 108))
 	_anchor(map, Vector2(1, 0), Rect2(-314, 14, 300, 220))
 	_anchor(probe, Vector2(1, 1), Rect2(-474, -482, 460, 420))
 	_anchor(legend, Vector2(1, 0), Rect2(-314, 244, 300, 66))
@@ -110,8 +112,8 @@ func update(rig: CameraRig, color_mode: int) -> void:
 		speed_text = "%s profiles per second" % _playback.speed
 	var lines := [
 		"%s   ·   %s" % [_package.manifest["name"], CameraRig.NAMES[rig.mode]],
-		"%s   ripples and tracers ×%.2f   %d fps" % [
-				speed_text, _playback.flow_speed, Engine.get_frames_per_second()],
+		"%s   ripples and tracers ×%.2f   %d fps   %s quality" % [
+				speed_text, _playback.flow_speed, Engine.get_frames_per_second(), quality],
 	]
 	if rig.exaggeration != 1.0:
 		lines.append("VERTICAL EXAGGERATION ×%.1f" % rig.exaggeration)

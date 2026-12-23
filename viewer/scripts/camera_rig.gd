@@ -101,6 +101,13 @@ func place(position_: Vector3, heading_deg: float, pitch_deg: float) -> void:
 	_apply()
 
 
+## Roughly how far away the things in view are [m].
+func viewing_distance() -> float:
+	if mode == Mode.BIRD:
+		return distance
+	return maxf(eye.y - _bounds.position.y * exaggeration, 40.0)
+
+
 ## Where the overview map puts the arrow: the middle of a bird view, else where the viewer is.
 func plan_position() -> Vector2:
 	var at := target if mode == Mode.BIRD else eye
