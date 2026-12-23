@@ -1,7 +1,10 @@
 extends Node3D
 ## River Viewer. Usage: viewer -- [model.river] [--shot out.png] [--time s] [--mode bird|fly|walk]
 ## [--cam x,y,z,heading,pitch] [--look x,z,distance,heading,pitch] [--color 0..4] [--probe n]
-## [--cell n]## [--overlay] [--exaggeration k] [--ground 0] [--tracers 0] [--frames n] [--bench n]
+## [--cell n] [--overlay] [--exaggeration k] [--ground 0] [--tracers 0] [--frames n] [--bench n]
+## [--size WxH]
+
+const WARM_UP := 60  # frames drawn before a timing starts
 
 var package: RiverPackage
 var playback := Playback.new()
@@ -13,6 +16,8 @@ var _color_mode := 0
 var _options := {}
 var _frame := 0
 var _bench_start := 0
+var _render_ms := {"gpu": 0.0, "cpu": 0.0}  # summed over the timed frames
+var _load_seconds := 0.0
 var _sun := DirectionalLight3D.new()
 var _dialog := FileDialog.new()
 var _quit := ConfirmationDialog.new()
@@ -42,13 +47,25 @@ func _ready() -> void:
 	add_child(_quit)
 	get_window().files_dropped.connect(func(files: PackedStringArray) -> void: open(files[0]))
 	if _options.has("shot") or _options.has("bench"):
-		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
-		DisplayServer.window_set_size(Vector2i(1920, 1080))
+		_set_window(_options.get("size", "1920x1080"))
 		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+		RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
 	if _options.has("file"):
 		open(_options["file"])
 	else:
 		_dialog.popup_centered_ratio(0.6)
+
+
+## A window of exactly the asked size, for scripted pictures and timing.
+func _set_window(size: String) -> void:
+	var parts := size.split("x")
+	var wanted := Vector2i(int(parts[0]), int(parts[1]))
+	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+	var screen := DisplayServer.screen_get_size()
+	if wanted.x >= screen.x or wanted.y >= screen.y:  # a frame would not fit on the screen
+		DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_BORDERLESS, true)
+		DisplayServer.window_set_position(DisplayServer.screen_get_position())
+	DisplayServer.window_set_size(wanted)
 
 
 func _parse(args: PackedStringArray) -> Dictionary:
@@ -68,6 +85,7 @@ func _parse(args: PackedStringArray) -> Dictionary:
 
 
 func open(path: String) -> void:
+	var started := Time.get_ticks_usec()
 	var loaded := RiverPackage.load_file(path)
 	if not loaded.error.is_empty():
 		push_error(loaded.error)
@@ -88,6 +106,7 @@ func open(path: String) -> void:
 	_sun.directional_shadow_max_distance = clampf(bounds.size.length(), 200.0, 2000.0)
 	hud.setup(package, playback, rig)
 	_set_color_mode(_color_mode)  # the new water material starts realistic
+	_load_seconds = (Time.get_ticks_usec() - started) / 1e6
 	_apply_options()
 
 
@@ -95,10 +114,17 @@ func _numbers(text: String) -> PackedFloat64Array:
 	return PackedFloat64Array(Array(text.split(",")).map(func(v: String) -> float: return v.to_float()))
 
 
-func _apply_options() -> void:
+## Go to the asked time and stop there.
+func _apply_time() -> void:
 	if _options.has("time"):
 		playback.seek(float(_options["time"]))
 		playback.playing = false
+
+
+func _apply_options() -> void:
+	_apply_time()
+	if _options.has("bench"):
+		playback.playing = true  # timed while running; _scripted() stops it again for the picture
 	if _options.has("color"):
 		_set_color_mode(int(_options["color"]))
 	if _options.has("exaggeration"):
@@ -174,19 +200,48 @@ func _process(delta: float) -> void:
 	_frame += 1
 	if _options.has("at") and _frame == 30:
 		_report_pixels()
-	if _options.has("shot") and _frame == int(_options.get("frames", "90")):
+	_scripted()
+
+
+## The timing and then the picture asked for on the command line; quits when both are done.
+func _scripted() -> void:
+	var timed := int(_options.get("bench", "0"))
+	if timed > 0:
+		var viewport := get_viewport().get_viewport_rid()
+		if _frame == WARM_UP:
+			_bench_start = Time.get_ticks_usec()
+		elif _frame > WARM_UP and _frame <= WARM_UP + timed:
+			_render_ms["gpu"] += RenderingServer.viewport_get_measured_render_time_gpu(viewport)
+			_render_ms["cpu"] += (RenderingServer.viewport_get_measured_render_time_cpu(viewport)
+					+ RenderingServer.get_frame_setup_time_cpu())
+		if _frame == WARM_UP + timed:
+			_report(timed)
+			_apply_time()
+			if not _options.has("shot"):
+				get_tree().quit()
+	if _options.has("shot") and _frame == int(_options.get("frames", str(WARM_UP + timed + 30))):
 		await RenderingServer.frame_post_draw
 		var path: String = _options["shot"]
 		get_viewport().get_texture().get_image().save_png(path)
 		print("saved ", path)
 		get_tree().quit()
-	if _options.has("bench"):
-		if _frame == 60:
-			_bench_start = Time.get_ticks_usec()
-		elif _frame == 60 + int(_options["bench"]):
-			var seconds := (Time.get_ticks_usec() - _bench_start) / 1e6
-			print("bench: %.1f fps over %s frames" % [int(_options["bench"]) / seconds, _options["bench"]])
-			get_tree().quit()
+
+
+## One line for scripts: speed, load time and memory.
+func _report(frames: int) -> void:
+	var seconds := (Time.get_ticks_usec() - _bench_start) / 1e6
+	print("BENCH ", JSON.stringify({
+		"fps": frames / seconds,
+		"gpu_ms": _render_ms["gpu"] / frames,
+		"cpu_ms": _render_ms["cpu"] / frames,
+		"load_s": _load_seconds,
+		"video_mb": Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1e6,
+		"memory_mb": Performance.get_monitor(Performance.MEMORY_STATIC) / 1e6,
+		"draw_calls": Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
+		"primitives": Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME),
+		"adapter": RenderingServer.get_video_adapter_name(),
+		"size": [get_window().size.x, get_window().size.y],
+	}))
 
 
 ## Debug: print what lies under screen pixels given as "x,y,x,y,...".
