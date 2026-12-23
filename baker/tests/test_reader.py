@@ -79,3 +79,15 @@ def test_structure_on_an_unknown_reach_is_reported(tmp_path: Path) -> None:
     model = read_plan(path)
     assert not model.structures
     assert any("belongs to no drawn reach" in note for note in model.notes)
+
+
+def test_unreadable_river_station_keeps_the_geometry_order(tmp_path: Path) -> None:
+    path = altered(tmp_path, "u07_weir", "Geometry/Cross Sections/Attributes", "RS", 3, "gauge")
+    results = "Results/Unsteady/Output/Output Blocks/Base Output/Unsteady Time Series"
+    with h5py.File(path, "r+") as hdf:
+        records = hdf[f"{results}/Cross Sections/Cross Section Attributes"][()]
+        records["Station"][3] = b"gauge"
+        hdf[f"{results}/Cross Sections/Cross Section Attributes"][()] = records
+    model = read_plan(path)
+    assert model.reaches[0].sections == read_plan(DATA / "u07_weir.p01.hdf").reaches[0].sections
+    assert any("'gauge' is not a number" in note for note in model.notes)

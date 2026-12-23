@@ -38,8 +38,8 @@ def read_plan(path: str | Path) -> Model:
         units = "US" if "US" in text(hdf.attrs.get("Units System", b"SI")).upper() else "SI"
         scale = FOOT if units == "US" else 1.0
         sections = _sections(hdf, scale)
-        reaches, junctions = _network(hdf, sections, scale)
         notes: list[str] = []
+        reaches, junctions = _network(hdf, sections, scale, notes)
         structures = _structures(hdf, sections, reaches, scale, notes)
         if "Geometry/2D Flow Areas" in hdf:
             notes.append("2D flow areas are not shown.")
@@ -108,14 +108,29 @@ def _property_tables(group: h5py.Group, scale: float) -> list[np.ndarray]:
     return [table[start : start + count] for start, count, *_ in info]
 
 
-def _river_station(rs: str) -> float:
+def _river_station(rs: str) -> float | None:
     try:
         return float(rs.rstrip("*"))
     except ValueError:
-        return 0.0
+        return None
 
 
-def _network(hdf: h5py.File, sections: list[Section], scale: float) -> tuple[list[Reach], list[Junction]]:
+def _downstream_order(members: list[int], sections: list[Section], notes: list[str]) -> list[int]:
+    """Upstream to downstream: river stations decrease, or else the order stored in the geometry."""
+    stations = {k: _river_station(sections[k].rs) for k in members}
+    unreadable = [sections[k].rs for k in members if stations[k] is None]
+    if not unreadable:
+        return sorted(members, key=lambda k: -stations[k])  # type: ignore[operator]
+    notes.append(
+        f"Reach {sections[members[0]].reach}: river station '{unreadable[0]}' is not a number; "
+        "cross-sections are taken in the order stored in the geometry."
+    )
+    return members
+
+
+def _network(
+    hdf: h5py.File, sections: list[Section], scale: float, notes: list[str]
+) -> tuple[list[Reach], list[Junction]]:
     group = hdf["Geometry/River Centerlines"]
     lines = pieces(group, "Polyline Info", "Polyline Points")
     reaches: list[Reach] = []
@@ -125,7 +140,7 @@ def _network(hdf: h5py.File, sections: list[Section], scale: float) -> tuple[lis
         members = [k for k, s in enumerate(sections) if (s.river, s.reach) == (river, name)]
         if not members:
             continue
-        members.sort(key=lambda k: -_river_station(sections[k].rs))  # river stations decrease downstream
+        members = _downstream_order(members, sections, notes)
         reach = Reach(river, name, members, lines[i].astype(float) * scale)
         if text(row["US Type"]) == "Junction":
             reach.us_junction = text(row["US Name"])
@@ -160,7 +175,9 @@ def _structures(
         if index is None:
             notes.append(f"{kind} structure at {river} {name} {rs} belongs to no drawn reach.")
             continue
-        upstream = [k for k in reaches[index].sections if _river_station(sections[k].rs) > _river_station(rs)]
+        at = _river_station(rs)
+        members = {k: _river_station(sections[k].rs) for k in reaches[index].sections}
+        upstream = [k for k, station in members.items() if at is not None and station is not None and station > at]
         start, count = table[i]["Centerline Profile (Index)"], table[i]["Centerline Profile (Count)"]
         crest = profile[start : start + count]
         if not upstream or len(crest) < 2:
