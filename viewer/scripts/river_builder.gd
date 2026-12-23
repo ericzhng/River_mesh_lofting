@@ -179,6 +179,7 @@ func _build_tracers(bounds: AABB) -> void:
 
 	tracers = GPUParticles3D.new()
 	tracers.amount = clampi(int(total / 2.0), 500, TRACERS)
+	tracers.fixed_fps = 0  # one step per frame, as the step length assumes
 	tracers.lifetime = 3600.0
 	tracers.explosiveness = 1.0
 	tracers.local_coords = true
