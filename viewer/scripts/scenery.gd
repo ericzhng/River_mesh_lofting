@@ -152,7 +152,7 @@ func _apply_map() -> void:
 func fit(bounds: AABB) -> void:
 	var across := bounds.size.length()
 	_reach = clampf(across * 1.5, 200.0, 6000.0)
-	_environment.fog_density = clampf(0.1 / across, 0.000012, 0.00006)
+	_environment.fog_density = minf(0.1 / across, 0.00006)
 
 
 ## Shadows reach only as far as the view needs, so that they are sharp close up.
