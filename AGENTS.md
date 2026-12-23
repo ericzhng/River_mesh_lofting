@@ -146,7 +146,7 @@ Commands (run from `baker/`; these are what CI runs):
 | Types | `mypy src tests` |
 | Tests | `pytest -q -rs` |
 
-- `mypy --strict` is not part of the gate (a few older lines fail it); add no new strict errors.
+- `mypy --strict` is not part of the gate, but passes; keep it so.
 - One test is skipped by design: HEC-RAS writes no property tables in steady plan files. Viewer
   tests are skipped without Godot; report that if it happens.
 
