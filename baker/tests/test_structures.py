@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import shutil
 import subprocess
 import zipfile
 from pathlib import Path
@@ -11,10 +12,11 @@ from pathlib import Path
 import h5py
 import numpy as np
 import pytest
-from conftest import load
+from conftest import DATA, load
 from test_package import GODOT, VIEWER
 
 from riverbake import hecras, package, structures
+from riverbake.hecras import read_plan
 from riverbake.model import Model
 from riverbake.package import Scene
 
@@ -83,6 +85,24 @@ def test_culvert_opening_passes_through_the_embankment() -> None:
     assert blocked(triangles, distance, across, level, middle + 3.0)
     assert blocked(triangles, distance, across, 3.5, middle)  # embankment above the barrel
     assert distance.min() < structure.distance and distance.max() > structure.distance + structure.width
+
+
+def test_culvert_crossing_is_an_embankment_under_its_road(tmp_path: Path) -> None:
+    """HEC-RAS stores the road of a culvert crossing as a bridge's weir profile, not as a centreline one."""
+    path = Path(shutil.copy(DATA / "u11_culvert.p01.hdf", tmp_path))
+    with h5py.File(path, "r+") as hdf:
+        attributes = hdf["Geometry/Structures/Attributes"][()]
+        attributes["Type"][0] = b"Culvert"
+        hdf["Geometry/Structures/Attributes"][()] = attributes
+        table = hdf["Geometry/Structures/Table Info"][()]
+        for field in ("(Index)", "(Count)"):
+            table[f"US BR Weir Profile {field}"] = table[f"Centerline Profile {field}"]
+        table["Centerline Profile (Count)"] = 0
+        hdf["Geometry/Structures/Table Info"][()] = table
+    [crossing] = read_plan(path).structures
+    [embankment] = load("u11_culvert")[0].structures
+    assert crossing.kind == "inline" and len(crossing.culverts) == 1
+    np.testing.assert_array_equal(crossing.elevation, embankment.elevation)
 
 
 def test_gate_leaf_fills_its_opening_and_follows_the_computed_opening(tmp_path: Path) -> None:
