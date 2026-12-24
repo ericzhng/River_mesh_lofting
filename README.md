@@ -12,7 +12,7 @@ HEC-RAS results     refine and check        meshes + results   view, play back, 
 | `baker/` | `riverbake`: reads a plan HDF file, builds the fine mesh between cross-sections and over 2D cells, writes a `.river` package |
 | `viewer/` | Godot 4.8 project of the viewer |
 | `demo/confluence/` | Script that writes and computes the demo river in HEC-RAS 7.0.2 |
-| `docs/PLAN.md` | Design plan |
+| `docs/PLAN.md` | Design, limits and open work |
 | `legacy/` | The earlier C++/CUDA particle application, no longer developed |
 
 ## Set up
@@ -77,6 +77,7 @@ Buttons along the top open a package and hold the view, colour, layer and settin
 | `L` | Quality: low, medium, high |
 | `;` `'` | Turn the sun; with Shift, lower and higher |
 | `R`, `O`, `H` | Reset view, open, key help |
+| Esc | Close the cross-section or cell panel; otherwise ask to close the app |
 
 The viewer picks a quality level from the graphics card: low for integrated graphics (lower 3D resolution, no corner shading, water that mirrors the sky alone), high for cards with ray tracing, medium otherwise. At medium and high the water also mirrors the banks and structures that are in the picture; in low views ripples break the edge between those reflections and the sky into specks. The level, the water, the sun and the choice of ray tracing are remembered. In the colour modes the light has no effect on the water: it shows exactly the colours of the legend.
 
@@ -127,7 +128,7 @@ For an aerial photo, paint a made-up one over that terrain and add `--image`:
 
 ```powershell
 baker\.venv\Scripts\python demo\confluence\make_photo.py demo\confluence\model\terrain.tif -o demo\confluence\model\photo.tif
-baker\.venv\Scripts\riverbake bake demo\confluence\model\confluence.p01.hdf --terrain demo\confluence\model\terrain.tif --image demo\confluence\model\photo.tif -o dist\confluence_terrain.river
+baker\.venv\Scripts\riverbake bake demo\confluence\model\confluence.p01.hdf --terrain demo\confluence\model\terrain.tif --image demo\confluence\model\photo.tif -o dist\confluence_photo.river
 ```
 
 ## Build the app
@@ -145,7 +146,8 @@ godot --headless --path viewer --export-release Windows ../dist/RiverViewer.exe
 ```powershell
 cd baker
 .venv\Scripts\python -m pytest
-.venv\Scripts\ruff check src tests
+.venv\Scripts\ruff check .
+.venv\Scripts\ruff format --check .
 .venv\Scripts\mypy src tests
 ```
 
@@ -176,10 +178,12 @@ The tests use trimmed HEC-RAS results in `baker/tests/data/`. Some run the viewe
 
 ## Limits
 
-- 2D structures and connections are not drawn, and `--compare` needs the same 2D mesh in both plans.
+- `--compare` needs the same 2D mesh in both plans.
 - Without `--terrain`, a channel only a cell or two wide looks coarser than HEC-RAS computes it.
 - A steady plan plays its profiles one at a time, without blending between them.
-- Lateral structures, storage-area connections and multiple openings are not drawn.
+- Lateral structures, storage-area connections, structures inside 2D areas and multiple openings are not drawn.
+- A 1D river near the limit of 2 million mesh vertices takes about 15 s to open, and the window does not respond for much of that.
+- At some junctions a few edges of the junction surface do not quite meet the reaches; the viewer says so.
 - In the data views, water shallower than 3 cm fades into the ground, so a thin sheet on a floodplain shows between its band's colour and grey.
 - Ray-traced reflections have been run on one graphics card, an RTX 3080.
 - Tested with HEC-RAS 7.0.2 results.

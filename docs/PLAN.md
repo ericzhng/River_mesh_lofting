@@ -263,5 +263,13 @@ To check on real data:
 - [x] A real steady plan with several profiles.
 - [x] A large 2D or coupled model with surveyed terrain, including frame rate.
 
+Still to do from the plan for the picture and the speed:
+- [ ] Measure the speed on a laptop with integrated graphics.
+- [ ] Bring Low quality to 1.5 ms per frame on every model (2.0 ms on Muncie).
+
+Found on HEC's examples:
+- [ ] Open a 1D river near 2 million vertices without the window freezing.
+- [ ] Close the gaps at the edges of junction patches.
+
 Housekeeping:
 - [x] Fix the older lines that fail `mypy --strict`.
