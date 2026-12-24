@@ -284,7 +284,7 @@ def _structures(
     skipped: set[str] = set()
     for i, row in enumerate(attributes):
         kind = text(row["Type"])
-        if kind not in ("Inline", "Bridge") or table is None:
+        if kind not in ("Inline", "Bridge", "Culvert") or table is None:
             skipped.add(kind)
             continue
         river, name, rs = text(row["River"]), text(row["Reach"]), text(row["RS"])
@@ -302,7 +302,8 @@ def _structures(
             continue
         found.append(
             Structure(
-                kind=kind.lower(),
+                # A culvert crossing is a road embankment with barrels through it, drawn as an inline one is.
+                kind="bridge" if kind == "Bridge" else "inline",
                 reach=index,
                 rs=rs,
                 after_section=upstream[-1],
