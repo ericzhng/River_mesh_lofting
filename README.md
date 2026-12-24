@@ -38,7 +38,7 @@ Compute an unsteady or steady plan in HEC-RAS, then:
 
 | Option | Meaning |
 |---|---|
-| `--ds`, `--dn` | Mesh spacing along and across a 1D river [m]; chosen from the channel width by default |
+| `--ds`, `--dn` | Mesh spacing along and across a 1D river [m]; chosen from the channel width by default, and widened where a large river would not fit |
 | `--interp pchip` | Smoother bed between sections; default is linear, like HEC-RAS |
 | `--compare` | A second computed plan of the same river, for before-and-after studies: adds a "water level change" colour mode (its level minus this plan's) and its level in the section panel. A plan of the same project is labelled with its short ID |
 | `--terrain` | Terrain raster (`.tif` or `.vrt`, such as the one HEC-RAS uses) for the ground beside the channel and inside 2D cells, in the project's coordinates and units. A HEC-RAS terrain `.vrt` of several rasters is read in HEC-RAS's order of priority, taken from the `.hdf` beside it. The viewer notes a terrain that differs from the ground the 2D mesh was made on |
@@ -163,7 +163,7 @@ The tests use trimmed HEC-RAS results in `baker/tests/data/`. Some run the viewe
 | Maximum flood | HEC-RAS's stored maximum water surface of each section and cell; between them it is drawn like any other moment, although neighbours may peak at different times. Plans without stored maxima use their output times, and the viewer says so |
 | Speed across a section | Estimated from depth and Manning's n, scaled to carry the HEC-RAS flow. On the compound test section it differs from the HEC-RAS flow distribution by 0.06 m/s on average and 0.15 m/s at most |
 | Junction surface | Estimated: HEC-RAS 1D has no geometry there (tinted when cross-sections are shown) |
-| Bridges, inline structures, culverts, gates | Sizes, levels and gate openings from HEC-RAS. Arch culverts are drawn as half ellipses on upright sides, radial gates as a curved leaf that lifts straight |
+| Bridges, inline structures, culverts, gates | Sizes, levels and gate openings from HEC-RAS, drawn between the ends of the cross-section. A culvert crossing is a solid embankment up to its road, with the barrels through it. Arch culverts are drawn as half ellipses on upright sides, radial gates as a curved leaf that lifts straight |
 | 2D water level and depth | HEC-RAS cell results: it decides which cells are wet. Between cells the level is interpolated from the wet neighbours. Stored as 16-bit numbers, within 1 mm over a range of 100 m |
 | 2D velocity | One vector per cell, fitted to the HEC-RAS velocities normal to its faces |
 | Ground inside 2D cells | The terrain raster if one is given (`--terrain`), so the shoreline is as detailed as the raster (read at up to 4,096 points a side); otherwise flat between the cell corners and a centre estimated from them and the cell's lowest point |
@@ -179,7 +179,7 @@ The tests use trimmed HEC-RAS results in `baker/tests/data/`. Some run the viewe
 - 2D structures and connections are not drawn, and `--compare` needs the same 2D mesh in both plans.
 - Without `--terrain`, a channel only a cell or two wide looks coarser than HEC-RAS computes it.
 - A steady plan plays its profiles one at a time, without blending between them.
-- Lateral structures and storage-area connections are not drawn.
+- Lateral structures, storage-area connections and multiple openings are not drawn.
 - In the data views, water shallower than 3 cm fades into the ground, so a thin sheet on a floodplain shows between its band's colour and grey.
 - Ray-traced reflections have been run on one graphics card, an RTX 3080.
 - Tested with HEC-RAS 7.0.2 results.

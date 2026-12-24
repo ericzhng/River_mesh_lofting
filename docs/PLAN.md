@@ -94,7 +94,10 @@ JSON manifest plus float32, int32 and uint16 arrays; its format number is 3.
 - `block.py`: the ground is cut straight at the ends of the river and gets sides down to a flat base;
   a face of water stands on the bed of each cut end.
 - `structures.py`: inline structures, bridges, culverts and gates from HEC-RAS geometry; gates move
-  by the computed openings.
+  by the computed openings. A culvert crossing is drawn as an inline structure under its road. A
+  structure ends where its cross-section does: profiles may run on to a placeholder station.
+- Spacings that are not given are widened until the river fits: at most 400 columns across (more
+  where the surveyed points alone need them) and 2 million vertices.
 - `compare.py`: the water level difference from a second plan, shown as a colour mode.
 
 ### 7. Viewer
@@ -188,6 +191,26 @@ Eagle 225 (198), opened in under 4 s. Low quality at 1080p takes 1.3 ms per fram
 The 139 plans of the author's HEC-RAS validation set bake and match their reference values: levels
 within 0.04 mm, flows exactly.
 
+HEC's example projects for 1D flow (the 1D Steady, 1D Unsteady and Applications Guide folders) were
+computed here too. All 111 computed plans bake, 35 of them steady plans with several profiles, and
+match HEC-RAS: levels within 0.04 mm, flows within 1 part in 10 million. They showed these faults,
+all now fixed:
+
+- 29 plans did not bake: wide floodplains and detailed sections needed more columns or vertices
+  than the limits.
+- The NaN roughness HEC-RAS writes for a missing overbank made 11 packages unreadable or carried
+  NaN into their meshes.
+- Gates and culverts of every structure after the first were lost.
+- A weir profile running on to a placeholder station was drawn as a wall across the model.
+- Culvert crossings were not drawn.
+
+Not fixed:
+
+- Where the mesh is near 2 million vertices a package takes 15 s to open, about 7 s of it making
+  the collision shapes for clicking and walking, and the window does not respond meanwhile.
+- At junctions of three of the projects some edges of the junction patch do not meet the reach
+  meshes (2 to 66 edges); the viewer says so.
+
 ## Limits
 
 Geometry and physics:
@@ -207,8 +230,8 @@ Results and comparison:
 Testing:
 - Only HEC-RAS 7.0.2 results have been tried.
 - The GitHub workflow has not run yet, and nothing has been tried on Linux or macOS.
-- Multi-profile steady plans were tested on altered copies of real results. Plan comparison was checked
-  on real pairs of plans of small models (up to 6,000 cells): changes match HEC-RAS within 0.01 mm.
+- Plan comparison was checked on real pairs of plans of small models (up to 6,000 cells): changes
+  match HEC-RAS within 0.01 mm.
 - Real terrain and aerial photos have been tried on the two example rivers above only.
 - Without ray tracing, water reflections show only what is in the picture: a bank outside it, or hidden
   behind something, is mirrored as sky.
@@ -236,7 +259,7 @@ Ideas from the code review, not started:
 To check on real data:
 - [ ] Push and see the GitHub workflow pass.
 - [x] A real pair of plans to compare.
-- [ ] A real steady plan with several profiles.
+- [x] A real steady plan with several profiles.
 - [x] A large 2D or coupled model with surveyed terrain, including frame rate.
 
 Housekeeping:
