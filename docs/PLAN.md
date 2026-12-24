@@ -229,7 +229,8 @@ Results and comparison:
 
 Testing:
 - Only HEC-RAS 7.0.2 results have been tried.
-- The GitHub workflow has not run yet, and nothing has been tried on Linux or macOS.
+- The checks pass on GitHub's Linux machines, which have no graphics card; the app itself has not been
+  tried on Linux or macOS.
 - Plan comparison was checked on real pairs of plans of small models (up to 6,000 cells): changes
   match HEC-RAS within 0.01 mm.
 - Real terrain and aerial photos have been tried on the two example rivers above only.
@@ -257,7 +258,7 @@ Ideas from the code review, not started:
 - [x] Saved views.
 
 To check on real data:
-- [ ] Push and see the GitHub workflow pass.
+- [x] Push and see the GitHub workflow pass.
 - [x] A real pair of plans to compare.
 - [x] A real steady plan with several profiles.
 - [x] A large 2D or coupled model with surveyed terrain, including frame rate.
